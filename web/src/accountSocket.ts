@@ -23,9 +23,11 @@ import type { Endpoint } from "./types";
  *     reason:"taken"}` means another approver won.
  *     A request stays until the relay settles it: after `rekey-due`, `busy` or `failed` the phone may answer again,
  *     and after a `join-open` `busy` open again with a fresh nonce.
- *  5. `pairing{pcId, sealed, stamp}`: taken only for this phone's own join of that PC once its code was shown, or as a
- *     re-key of a PC the account brought; opened with the device key, saved as a QR scan saves it (never over a
- *     QR-scanned pairing), acked with the stamp. Any other pairing is ignored and not acked.
+ *  5. `pairing{pcId, sealed, stamp}`: taken only for this phone's own join of that PC once its code was shown (kept
+ *     in localStorage for 10 minutes, so it survives a reconnect), as a re-key of a PC the account brought, or as a
+ *     re-key of a PC the relay lists as the account's own that this phone holds a pairing for. Opened with the device
+ *     key, saved as a QR scan saves it (replacing the old pairing), then acked with the stamp. Any other pairing is
+ *     ignored, never saved and never acked.
  *  6. Pilot pipes get the `device` frame (it holds an ID token) only for the PCs of the relay's last `pcs` answer.
  *
  * Nothing here logs a token, a key, a salt, a nonce or a pairing.
@@ -170,6 +172,53 @@ function rememberAccountPc(pcId: string) {
   }
 }
 
+/** Where this phone keeps its outstanding joins, so their pairing is still taken after a reconnect. */
+export const OWN_JOINS_KEY = "botpilot.ownJoins";
+
+/** An own join as kept between sockets. */
+interface KeptJoin {
+  pcId: string;
+  requestId: string;
+  codeShown: boolean;
+  createdAt: number;
+}
+
+/** The kept own joins younger than a join request's life on the relay (expired ones are dropped). */
+function keptJoins(): KeptJoin[] {
+  let list: unknown;
+  try {
+    list = JSON.parse(localStorage.getItem(OWN_JOINS_KEY) ?? "[]");
+  } catch {
+    list = [];
+  }
+  const now = Date.now();
+  const all = Array.isArray(list) ? list : [];
+  const fresh = all.filter((j): j is KeptJoin => typeof j === "object" && j !== null && isId(j.pcId)
+    && isId(j.requestId) && typeof j.codeShown === "boolean" && typeof j.createdAt === "number"
+    && now - j.createdAt >= 0 && now - j.createdAt < JOIN_TTL_MS);
+  if (fresh.length !== all.length) saveKeptJoins(fresh);
+  return fresh;
+}
+
+function saveKeptJoins(list: KeptJoin[]) {
+  try {
+    if (list.length) localStorage.setItem(OWN_JOINS_KEY, JSON.stringify(list));
+    else localStorage.removeItem(OWN_JOINS_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Adds or updates the kept join of `requestId`. */
+function keepJoin(join: KeptJoin) {
+  saveKeptJoins([...keptJoins().filter((j) => j.requestId !== join.requestId), join]);
+}
+
+/** Forgets the kept joins matching `drop`. */
+function dropKeptJoins(drop: (j: KeptJoin) => boolean) {
+  saveKeptJoins(keptJoins().filter((j) => !drop(j)));
+}
+
 function defaultName(): string {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
   return /Android/i.test(ua) ? "BotPilot on Android" : "BotPilot in a browser";
@@ -198,6 +247,8 @@ interface OwnJoin {
   nonceTaken: boolean;
   /** The check code was shown: only now may a pairing answer this join. */
   codeShown: boolean;
+  /** When it was asked (Date.now()); a kept join expires with the relay's request. */
+  createdAt: number;
   resolve: (requestId: string) => void;
   reject: (e: Error) => void;
 }
@@ -399,6 +450,7 @@ export function connectAccount(
         if (isId(m.pcId)) {
           const pcId = m.pcId;
           for (let i = joins.length - 1; i >= 0; i--) if (joins[i].pcId === pcId && joins[i].requestId) joins.splice(i, 1);
+          dropKeptJoins((j) => j.pcId === pcId);
           emit("joinRefused", { pcId });
         }
         return;
@@ -438,6 +490,7 @@ export function connectAccount(
     const j = joins.find((x) => x.requestId === null && x.pcId === m.pcId);
     if (!j) return;
     j.requestId = m.requestId;
+    keepJoin({ pcId: j.pcId, requestId: j.requestId, codeShown: false, createdAt: j.createdAt });
     j.resolve(m.requestId);
     emit("joinPending", { requestId: m.requestId, pcId: m.pcId });
   }
@@ -452,6 +505,7 @@ export function connectAccount(
     write("join-reveal", { requestId: j.requestId, salt: toBase64Url(j.salt) });
     const code = await checkCode(await pub, j.salt, nonce);
     j.codeShown = true;
+    keepJoin({ pcId: j.pcId, requestId: j.requestId!, codeShown: true, createdAt: j.createdAt });
     emit("checkCode", { requestId: j.requestId!, pcId: j.pcId, code, role: "joiner" });
   }
 
@@ -492,11 +546,16 @@ export function connectAccount(
     if (!isId(m.pcId) || !isText(m.sealed) || !isBase64UrlBytes(m.stamp, 16)) return;
     const pcId = m.pcId;
     const stamp = m.stamp;
-    // Anyone, a hostile relay too, can seal to a public key. Taken only as the answer to this phone's own join of
-    // that PC once its code was shown, or as a re-key of a pairing the account brought.
-    const join = joins.find((j) => j.pcId === pcId && j.requestId !== null && j.codeShown);
+    // Anyone, a hostile relay too, can seal to a public key. Taken only:
+    // - as the answer to this phone's own join of that PC once its code was shown (kept across reconnects: the relay
+    //   re-sends an unacked pairing after hello-device), the user's explicit choice, so it replaces a QR pairing;
+    // - as a re-key of a pairing the account brought;
+    // - as a re-key of a PC the relay lists as this account's own, for which this phone holds a pairing (QR too).
+    const ownJoin = joins.some((j) => j.pcId === pcId && j.requestId !== null && j.codeShown)
+      || keptJoins().some((j) => j.pcId === pcId && j.codeShown);
     const accountPc = accountPcs().includes(pcId);
-    if (!join && !accountPc) {
+    const rekeyOfOwn = !!ownPcs?.has(pcId) && loadConnections().some((c) => c.endpoint.relay?.pcId === pcId);
+    if (!ownJoin && !accountPc && !rekeyOfOwn) {
       console.warn("account: pairing not asked for, ignored", pcId);
       return;
     }
@@ -513,14 +572,14 @@ export function connectAccount(
       emit("error", { of: "pairing", reason: "tampered" });
       return;
     }
-    if (join) joins.splice(joins.indexOf(join), 1); // the join is answered: no second pairing for it
-    // A pairing the user scanned by QR is never replaced: one saved for this PC that the account did not bring.
-    const qrHeld = !accountPc && loadConnections().some((c) => c.endpoint.relay?.pcId === pcId);
-    write("pairing-ack", { pcId, stamp });
-    if (qrHeld) return;
-    // Saved exactly as a QR scan saves it (App.connect), so Pilot itself needs no change.
+    // The PC's joins are answered: no second pairing for them. Re-checked after the awaits (a join-refused or a
+    // duplicate pairing may have removed them meanwhile).
+    for (let i = joins.length - 1; i >= 0; i--) if (joins[i].pcId === pcId && joins[i].requestId !== null) joins.splice(i, 1);
+    dropKeptJoins((j) => j.pcId === pcId);
+    // Saved exactly as a QR scan saves it (App.connect), so Pilot itself needs no change. Acked only once saved.
     upsertConnection(endpoint);
     rememberAccountPc(pcId);
+    write("pairing-ack", { pcId, stamp });
     emit("pairing", { pcId, endpoint });
   }
 
@@ -543,6 +602,7 @@ export function connectAccount(
       case "join-reveal": {
         const i = joins.findIndex((x) => x.requestId === e.requestId);
         if (i >= 0) joins.splice(i, 1);
+        if (e.requestId) dropKeptJoins((j) => j.requestId === e.requestId);
         break;
       }
       case "join-open":
@@ -612,7 +672,9 @@ export function connectAccount(
       const c = await commit(await pub, salt);
       return new Promise<string>((resolve, reject) => {
         if (closed) return reject(new Error("account socket closed"));
-        joins.push({ pcId, salt, requestId: null, nonceTaken: false, codeShown: false, resolve, reject });
+        joins.push({
+          pcId, salt, requestId: null, nonceTaken: false, codeShown: false, createdAt: Date.now(), resolve, reject,
+        });
         write("join", { pcId, commit: toBase64Url(c) });
       });
     },
