@@ -25,8 +25,10 @@ export const BUSY = "The relay is busy; try again later.";
 export const PAIRING_CHANGED = "The pairing changed: scan the code again.";
 /** A frame that did not decrypt: tampered with, replayed or reordered on the way. Fixed text; no detail. */
 export const TAMPERED = "A message from the PC could not be decrypted.";
+/** What the phone shows when the PC took its frames but never confirmed it in time: worth another try. */
+export const NOT_CONFIRMED = "The PC did not answer in time; trying again.";
 /** The close reasons this socket makes itself that a person should read. */
-export const RELAY_NOTES: readonly string[] = [OFFLINE, BUSY, PAIRING_CHANGED, TAMPERED];
+export const RELAY_NOTES: readonly string[] = [OFFLINE, BUSY, PAIRING_CHANGED, TAMPERED, NOT_CONFIRMED];
 
 /**
  * The most the app may have waiting to be sealed and sent, the browser's own send buffer included, in bytes.
@@ -44,6 +46,11 @@ export const MAX_INBOUND_BYTES = 16 * 1024 * 1024;
 /** The relay closes a phone the PC refused with this code and reason (botmaker-relay Pairings.refused). */
 const REFUSED_CODE = 1008;
 const REFUSED_REASON = "The PC refused";
+/**
+ * The relay closes a phone the PC held but never confirmed with 1008 and this reason (botmaker-relay
+ * Pairings.NOT_PAIRED). The PC was slow or stuck, not the pairing wrong: shown as an ordinary drop, so the app retries.
+ */
+const NOT_PAIRED_REASON = "Not paired in time";
 const PROTOCOL_ERROR = 1002;
 const TOO_BIG = 1009;
 const INTERNAL_ERROR = 1011;
@@ -68,7 +75,7 @@ export interface RelayMessage {
 /** The field each message type carries, if any. */
 const FIELDS: Record<string, "connId" | "token" | "salt" | null> = {
   incoming: "connId", replaced: null, paired: "connId", refused: "connId", wake: null, "forget-push": null,
-  offline: null, busy: null, "register-push": "token", hello: "salt",
+  offline: null, busy: null, "register-push": "token", "unregister-push": "token", hello: "salt",
 };
 
 /** Reads one relay message; null for anything that is not a valid version-1 message (as the relay's own parse). */
@@ -148,8 +155,10 @@ export class RelaySocket {
   private tokenSent = false;
   /** The relay said `paired`: only then does it accept a push token. A PC frame arriving first does not count. */
   private relayPaired = false;
-  /** An FCM token waiting for `paired`. */
-  private pushToken: string | null = null;
+  /** Push messages (`register-push`, `unregister-push`) waiting for `paired`, in order. */
+  private pushQueue: string[] = [];
+  /** Raised once, when the relay says `paired`: from then on push messages go out at once. */
+  onrelaypaired: (() => void) | null = null;
   /** What the relay said before it closed: `offline` or `busy`. */
   private note: string | null = null;
   /** Bytes the app sent that are not yet on the socket. */
@@ -213,16 +222,28 @@ export class RelaySocket {
    * A token the relay would refuse (empty, over 4096 characters) is not sent. Never logged.
    */
   registerPush(token: string): void {
-    if (this.done || token === "" || token.length > MAX_PUSH_TOKEN) return;
-    this.pushToken = token;
-    this.sendPushToken();
+    this.queuePush("register-push", token);
   }
 
-  private sendPushToken() {
-    if (!this.relayPaired || this.pushToken === null || this.done || this.ws.readyState !== WS_OPEN) return;
-    const token = this.pushToken;
-    this.pushToken = null;
-    this.ws.send(writeRelayMessage("register-push", token));
+  /**
+   * Asks the relay to stop waking this phone for this socket's PC (the person forgot the PC). Same rules as
+   * {@link registerPush}: clear control text, held until `paired`, never logged.
+   */
+  unregisterPush(token: string): void {
+    this.queuePush("unregister-push", token);
+  }
+
+  private queuePush(type: "register-push" | "unregister-push", token: string) {
+    if (this.done || token === "" || token.length > MAX_PUSH_TOKEN) return;
+    this.pushQueue.push(writeRelayMessage(type, token));
+    this.sendPushQueue();
+  }
+
+  private sendPushQueue() {
+    if (!this.relayPaired || this.done || this.ws.readyState !== WS_OPEN) return;
+    const queued = this.pushQueue;
+    this.pushQueue = [];
+    for (const text of queued) this.ws.send(text);
   }
 
   /**
@@ -253,10 +274,11 @@ export class RelaySocket {
       this.enqueue(TEXT, encoder.encode(JSON.stringify({ token: this.token })));
     } else if (msg.type === "paired") {
       // The PC took the token. A paired before the token went out is not believed: no app frame may precede it.
-      if (this.tokenSent) {
+      if (this.tokenSent && !this.relayPaired) {
         this.relayPaired = true;
         this.markOpen();
-        this.sendPushToken();
+        this.sendPushQueue();
+        this.onrelaypaired?.();
       }
     } else if (msg.type === "offline") {
       this.note = OFFLINE;
@@ -346,6 +368,10 @@ export class RelaySocket {
     let why = reason;
     if (this.note) why = this.note;
     else if (code === REFUSED_CODE && reason === REFUSED_REASON) why = PAIRING_CHANGED;
+    else if (code === REFUSED_CODE && reason === NOT_PAIRED_REASON) {
+      code = 1000;
+      why = NOT_CONFIRMED;
+    }
     // A frame still being opened may be the PC's kind-2 close, which says more than the relay's close after it.
     if (this.inboundFrames === 0) this.finish(code, why);
     else this.in = this.in.then(() => this.finish(code, why));

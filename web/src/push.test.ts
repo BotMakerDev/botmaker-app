@@ -174,3 +174,115 @@ describe("registerPush", () => {
     expect([...plugin.listeners.keys()].filter((n) => n === "pushNotificationActionPerformed")).toEqual([]);
   });
 });
+
+describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
+  const relayEp = (pcId: string) => ({
+    host: "pilot.botmakerhub.com", port: 443, token: "t", secure: true,
+    relay: { pcId, key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" },
+  });
+  const A = "mfrggzdfmztwq2lknnwg23tpob";
+  const B = "nbswy3dpeb3w64tmmqqgc3tpob";
+
+  /** Short relay sockets the test settles: paired (then the unregister is recorded), refused, dropped or silent. */
+  function opener(outcome: "paired" | "refused" | "drop" | "silent") {
+    const opened: { pcId: string; unregistered: string[]; closed: boolean }[] = [];
+    const open = (ep: { relay?: { pcId: string } }) => {
+      const record = { pcId: ep.relay!.pcId, unregistered: [] as string[], closed: false };
+      opened.push(record);
+      const s = {
+        onrelaypaired: null as (() => void) | null,
+        onclose: null as ((ev: { code: number; reason: string }) => void) | null,
+        unregisterPush: (t: string) => void record.unregistered.push(t),
+        close: () => void (record.closed = true),
+      };
+      queueMicrotask(() => {
+        if (outcome === "paired") s.onrelaypaired?.();
+        else if (outcome === "refused") s.onclose?.({ code: 1008, reason: "The pairing changed: scan the code again." });
+        else if (outcome === "drop") s.onclose?.({ code: 1000, reason: "This PC is offline." });
+      });
+      return s;
+    };
+    return { open, opened };
+  }
+
+  async function loadPush() {
+    vi.resetModules();
+    vi.doMock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native } }));
+    vi.doMock("@capacitor/push-notifications", () => ({ PushNotifications: plugin }));
+    return import("./push");
+  }
+
+  beforeEach(() => {
+    localStorage.clear();
+    plugin.permission = "granted";
+  });
+
+  test("a paired short socket sends unregister-push with this phone's token, then closes; no debt", async () => {
+    const push = await loadPush();
+    const { open, opened } = opener("paired");
+    expect(await push.forgetRelayPush(relayEp(A), open as never)).toBe("done");
+    expect(opened).toEqual([{ pcId: A, unregistered: [TOKEN], closed: true }]);
+    expect(push.pushDebts()).toEqual([]);
+    expect(plugin.requestPermissions).not.toHaveBeenCalled();
+  });
+
+  test("an unreachable PC leaves a debt, paid at a later launch", async () => {
+    const push = await loadPush();
+    expect(await push.forgetRelayPush(relayEp(A), opener("drop").open as never)).toBe("failed");
+    expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([A]);
+
+    const next = await loadPush(); // a later launch
+    const ok = opener("paired");
+    await next.retryPushDebts([], ok.open as never);
+    expect(ok.opened.map((o) => o.unregistered)).toEqual([[TOKEN]]);
+    expect(next.pushDebts()).toEqual([]);
+  });
+
+  test("a PC that refuses the pairing already forgot every registration (token reset): no debt", async () => {
+    const push = await loadPush();
+    expect(await push.forgetRelayPush(relayEp(A), opener("refused").open as never)).toBe("refused");
+    expect(push.pushDebts()).toEqual([]);
+  });
+
+  test("a debt for a PC saved again since is dropped without a socket", async () => {
+    const push = await loadPush();
+    await push.forgetRelayPush(relayEp(A), opener("drop").open as never);
+    await push.forgetRelayPush(relayEp(B), opener("drop").open as never);
+    const retry = opener("drop");
+    await push.retryPushDebts([A], retry.open as never);
+    expect(retry.opened.map((o) => o.pcId)).toEqual([B]);
+    expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([B]);
+  });
+
+  test("a socket that never pairs times out into a debt", async () => {
+    vi.useFakeTimers();
+    try {
+      const push = await loadPush();
+      const { open, opened } = opener("silent");
+      const result = push.forgetRelayPush(relayEp(A), open as never);
+      await vi.advanceTimersByTimeAsync(push.UNREGISTER_TIMEOUT_MS);
+      expect(await result).toBe("failed");
+      expect(opened[0].closed).toBe(true);
+      expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([A]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("nothing for a direct PC, when push was never granted, or in a browser; forgetting never prompts", async () => {
+    const push = await loadPush();
+    const { open, opened } = opener("paired");
+    expect(await push.forgetRelayPush({ host: "100.64.0.1", port: 1, token: "t", secure: false }, open as never))
+      .toBeNull();
+    plugin.permission = "denied";
+    expect(await push.forgetRelayPush(relayEp(A), open as never)).toBeNull();
+    plugin.permission = "prompt";
+    expect(await push.forgetRelayPush(relayEp(A), open as never)).toBeNull();
+    expect(plugin.requestPermissions).not.toHaveBeenCalled();
+    native = false;
+    plugin.permission = "granted";
+    const browser = await loadPush();
+    expect(await browser.forgetRelayPush(relayEp(A), open as never)).toBeNull();
+    expect(opened).toEqual([]);
+  });
+});

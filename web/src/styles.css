@@ -614,6 +614,13 @@ body {
   cursor: pointer;
 }
 
+/* The privacy line under the about footer. */
+.privacy {
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
 /* --- About / update footer --- */
 .about {
   margin-top: 20px;

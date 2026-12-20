@@ -13,6 +13,22 @@ import { QrScanner } from "./QrScanner";
 import { useAppUpdate } from "./useAppUpdate";
 import { UpdateLink } from "./UpdateLink";
 import { useBack } from "./useBack";
+import { forgetRelayPush } from "./push";
+import { Capacitor } from "@capacitor/core";
+
+/**
+ * The privacy line the spec requires (§ End-to-end encryption): what the relay and Google still learn. Exported so a
+ * test holds its words.
+ */
+export const PRIVACY_RELAY =
+  "Through the BotMaker relay, the picture, the questions, your answers and the pairing code are end-to-end " +
+  "encrypted between this phone and your PC. The relay still sees which PC and which phone connect, their IP " +
+  "addresses, when, and how much data passes. When a run asks a question, Google (Firebase Cloud Messaging) " +
+  "learns that this phone is woken, and when; never what is asked.";
+/** Said only in a browser: the page itself comes from the relay, unlike the app's own bundled copy. */
+export const PRIVACY_BROWSER =
+  "In a browser, this page is served by the relay, so you trust the relay with the code and key in the link. " +
+  "The BotPilot app runs its own copy and does not.";
 
 interface Props {
   onConnect: (ep: Endpoint) => void;
@@ -73,7 +89,11 @@ export function ConnectScreen({ onConnect }: Props) {
     }
   };
 
-  const forget = (ep: Endpoint) => setRecent(removeConnection(ep));
+  // A relay PC also stops waking this phone: the app tells the relay (push.ts), now or at a later launch.
+  const forget = (ep: Endpoint) => {
+    setRecent(removeConnection(ep));
+    if (ep.relay) void forgetRelayPush(ep);
+  };
 
   const submit = () => {
     const p = Number(port);
@@ -168,6 +188,10 @@ export function ConnectScreen({ onConnect }: Props) {
         )}
         {result === "error" && <span className="about-note">Couldn’t check (offline?)</span>}
       </div>
+      <p className="muted privacy">
+        {PRIVACY_RELAY}
+        {!Capacitor.isNativePlatform() && <> {PRIVACY_BROWSER}</>}
+      </p>
     </div>
   );
 }

@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { BINARY, CLOSE, RelayCrypto, TEXT, type Opened } from "./relayCrypto";
 import {
-  BUSY, MAX_QUEUED_BYTES, OFFLINE, PAIRING_CHANGED, RELAY_NOTES, RelaySocket, TAMPERED, parseRelayMessage,
+  BUSY, MAX_QUEUED_BYTES, NOT_CONFIRMED, OFFLINE, PAIRING_CHANGED, RELAY_NOTES, RelaySocket, TAMPERED, parseRelayMessage,
   writeRelayMessage,
 } from "./relaySocket";
 import type { Endpoint } from "./types";
@@ -17,7 +17,7 @@ import type { Endpoint } from "./types";
 
 const GOLDEN_PATH = join(process.cwd(), "src", "relay-golden.json");
 /** The digest of botmaker-relay's `src/test/resources/relay-messages-golden.json`. Update both together. */
-const GOLDEN_SHA256 = "cc92bb91b6546bbdb5445e696ce294e9cd33a95e607ce901a8e5bf0fdcee2c55";
+const GOLDEN_SHA256 = "82d9ce57a287766b493d620436bee8f8278a929ed6fc370ad840740cee938aec";
 
 /** Bytes 0x00..0x1f, base64url without padding. */
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -456,7 +456,7 @@ describe("closes", () => {
   });
 
   test("every note a close can carry is one the app knows", () => {
-    expect(RELAY_NOTES).toEqual([OFFLINE, BUSY, PAIRING_CHANGED, TAMPERED]);
+    expect(RELAY_NOTES).toEqual([OFFLINE, BUSY, PAIRING_CHANGED, TAMPERED, NOT_CONFIRMED]);
   });
 });
 
@@ -537,5 +537,35 @@ describe("registerPush", () => {
     relay.drop(1006, "");
     phone.registerPush(FCM);
     expect(clear(relay)).toHaveLength(1);
+  });
+
+  test("unregisterPush is clear control text held for paired, after a register given before it, in order", async () => {
+    const { phone, relay } = await paired({ pairedFirst: false });
+    let pairedEvents = 0;
+    phone.onrelaypaired = () => pairedEvents++;
+    phone.registerPush(FCM);
+    phone.unregisterPush(FCM);
+    expect(clear(relay)).toHaveLength(1);
+    relay.text(writeRelayMessage("paired"));
+    relay.text(writeRelayMessage("paired")); // a second paired raises nothing more
+    await until(() => clear(relay).length === 3, "both push texts");
+    expect(clear(relay).slice(1)).toEqual([
+      `{"type":"register-push","v":1,"token":"${FCM}"}`,
+      `{"type":"unregister-push","v":1,"token":"${FCM}"}`,
+    ]);
+    expect(parseRelayMessage(clear(relay)[2])).toEqual({ type: "unregister-push", token: FCM });
+    expect(pairedEvents).toBe(1);
+  });
+});
+
+describe("the relay's pairing deadline", () => {
+  test("(1008, Not paired in time) is an ordinary drop the app retries, with its own note", () => {
+    const phone = new RelaySocket(ENDPOINT);
+    const closes: { code: number; reason: string }[] = [];
+    phone.onclose = (ev) => closes.push({ code: ev.code, reason: ev.reason });
+    RelayEnd.instances[0].open();
+    RelayEnd.instances[0].drop(1008, "Not paired in time");
+    expect(closes).toEqual([{ code: 1000, reason: NOT_CONFIRMED }]);
+    expect(RELAY_NOTES).toContain(NOT_CONFIRMED);
   });
 });

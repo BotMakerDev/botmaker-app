@@ -4,12 +4,14 @@ import { useBack } from "./useBack";
 import { useKeepAwake } from "./useKeepAwake";
 import {
   initialEndpoint,
+  loadConnections,
   upsertConnection,
   touchConnection,
   loadOverlaysEnabled,
   saveOverlaysEnabled,
 } from "./config";
 import { usePilot } from "./usePilot";
+import { retryPushDebts } from "./push";
 import { Renderer } from "./Renderer";
 import { ConnectScreen } from "./ConnectScreen";
 import { LogDrawer } from "./LogDrawer";
@@ -75,6 +77,12 @@ export function App() {
   const zoomRef = useRef<Zoom>(NO_ZOOM);
   const interactGestures = useInteract(send, transformRef, interact);
   const gestures = useStageGestures(zoomRef, interactGestures, interact);
+
+  // Once a launch: PCs forgotten earlier whose push unregistration could not be done then (push.ts).
+  useEffect(() => {
+    const saved = loadConnections().flatMap((c) => (c.endpoint.relay ? [c.endpoint.relay.pcId] : []));
+    void retryPushDebts(saved);
+  }, []);
 
   // Keys reach the game only through Interact, like taps: disarming closes the keyboard.
   useEffect(() => {
