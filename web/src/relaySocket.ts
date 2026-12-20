@@ -129,10 +129,12 @@ function toBase64Url(bytes: Uint8Array): string {
 }
 
 /**
- * The signed-in phone's `device` text frame (accountSocket.deviceFrame), or null when there is none (signed out, or
- * no device registered yet). Set by the account socket once its device is proved; null by default.
+ * The signed-in phone's `device` text frame for the pipe to `pcId` (accountSocket.deviceFrame), or null when that PC
+ * gets none. The frame carries a Firebase ID token, a bearer credential for the account: only the account's own PCs
+ * may get it, never a PC someone else owns that this phone paired with by QR. Set by the account socket once its
+ * device is proved; null by default.
  */
-export type DeviceFrameSource = () => Promise<string | null>;
+export type DeviceFrameSource = (pcId: string) => Promise<string | null>;
 let deviceFrames: DeviceFrameSource | null = null;
 
 /**
@@ -172,6 +174,8 @@ export class RelaySocket {
   /** The relay key and the pairing token: secrets, never logged, never in a URL. */
   private readonly key: Uint8Array;
   private readonly token: string;
+  /** The PC this pipe reaches. */
+  private readonly pcId: string;
   /** Set by the PC's hello; every seal and open waits for it. */
   private keys: Promise<RelayCrypto> | null = null;
   private tokenSent = false;
@@ -207,6 +211,7 @@ export class RelaySocket {
     this.key = fromBase64Url(endpoint.relay.key);
     if (this.key.length !== 32) throw new TypeError("the relay key is not 32 bytes");
     this.token = endpoint.token;
+    this.pcId = endpoint.relay.pcId;
     const ws = new WebSocket(wsUrl(endpoint));
     ws.binaryType = "arraybuffer";
     ws.onopen = () => ws.send(writeRelayMessage("hello", toBase64Url(this.salt)));
@@ -327,7 +332,7 @@ export class RelaySocket {
     if (!source) return;
     let pending: Promise<string | null>;
     try {
-      pending = source();
+      pending = source(this.pcId);
     } catch {
       return;
     }

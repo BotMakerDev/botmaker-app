@@ -27,6 +27,7 @@ const HELLO_ID = P.proofs.find((p) => p.name === "hello-device")!.deviceId;
 const PC_ID = "mfrggzdfmztwq2lknnwg23tpob";
 const REQ = "abcdefghijklmnopqrstuvwxyz";
 const OTHER_DEVICE = "zyxwvutsrqponmlkjihgfedcba";
+const QR_PC = "qrqrqrqrqrqrqrqrqrqrqrqrqr";
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
 const STAMP = "AAECAwQFBgcICQoLDA0ODw"; // 16 bytes
 const enc = new TextEncoder();
@@ -161,14 +162,28 @@ describe("device proof", () => {
     expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
   });
 
-  test("a proved device gives the Pilot pipe its device frame", async () => {
-    const { keys, getIdToken } = await connected();
+  test("deviceFrameOnlyToOwnPcs", async () => {
+    const { account, ws, keys, getIdToken } = await connected();
     const source = deviceFrameSource();
     expect(source).not.toBeNull();
+    // The account's PCs are not known yet: no PC gets the ID token.
+    expect(await source!(PC_ID)).toBeNull();
+    const pcs = account.pcs();
+    await until(() => sentOf(ws, "pcs").length === 1);
+    relay(ws, { type: "pcs", list: [{ pcId: PC_ID, name: "Desk", online: true, approved: true }] });
+    await pcs;
+    getIdToken.mockClear();
     getIdToken.mockResolvedValueOnce("pipe-token");
-    expect(JSON.parse((await source!())!)).toEqual({
+    expect(JSON.parse((await source!(PC_ID))!)).toEqual({
       type: "device", deviceId: HELLO_ID, publicKey: toBase64Url(await publicRaw(keys)), idToken: "pipe-token",
     });
+    // A QR-paired PC of someone else's (not in this account's list) gets nothing, and no token is even fetched.
+    expect(await source!(QR_PC)).toBeNull();
+    expect(getIdToken).toHaveBeenCalledTimes(1);
+    // The list is kept fresh: a PC that left the account stops getting it.
+    relay(ws, { type: "pcs", list: [{ pcId: QR_PC, name: "Other", online: true, approved: true }] });
+    expect(await source!(PC_ID)).toBeNull();
+    expect(await source!(QR_PC)).not.toBeNull();
   });
 
   test("device messages wait for the proof", async () => {
@@ -355,6 +370,58 @@ describe("approving (an approved phone)", () => {
     expect(errors).toEqual([{ of: "approve", reason: "rekey-due", requestId: REQ }]);
   });
 
+  test("rekeyDueThenSecondApproveWorks", async () => {
+    const { account, ws } = await connected();
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=the-token&k=${KEY}`)!);
+    const { salt } = await request(account, ws);
+    const codes = vi.fn();
+    account.on("checkCode", codes);
+    await account.open(REQ);
+    relay(ws, { type: "join-reveal", requestId: REQ, salt: toBase64Url(salt) });
+    await until(() => codes.mock.calls.length === 1);
+    await account.approve(REQ);
+    await until(() => sentOf(ws, "approve").length === 1);
+    await expect(account.approve(REQ)).rejects.toThrow(); // one answer in flight at a time
+    // The PC must re-key first: the relay keeps the request for this opener to answer afterwards.
+    relay(ws, { type: "error", of: "approve", reason: "rekey-due", requestId: REQ });
+    await account.approve(REQ);
+    await until(() => sentOf(ws, "approve").length === 2);
+    expect(sentOf(ws, "approve")[1].requestId).toBe(REQ);
+    // A final error settles it: nothing more to answer.
+    relay(ws, { type: "error", of: "approve", reason: "expired", requestId: REQ });
+    await expect(account.approve(REQ)).rejects.toThrow();
+  });
+
+  test("busy and failed keep the request too; refuse can run again", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws);
+    await account.refuse(REQ);
+    relay(ws, { type: "error", of: "refuse", reason: "busy", requestId: REQ });
+    await account.refuse(REQ);
+    relay(ws, { type: "error", of: "refuse", reason: "failed", requestId: REQ });
+    await account.refuse(REQ);
+    await until(() => sentOf(ws, "refuse").length === 3);
+    expect(sentOf(ws, "join-open")).toHaveLength(1);
+  });
+
+  test("openBusyThenReopen", async () => {
+    const { account, ws } = await connected();
+    const { joinerPub, salt } = await request(account, ws);
+    const codes: string[] = [];
+    account.on("checkCode", (c) => codes.push(c.code));
+    await account.open(REQ);
+    await until(() => sentOf(ws, "join-open").length === 1);
+    relay(ws, { type: "error", of: "join-open", reason: "busy", requestId: REQ });
+    await account.open(REQ);
+    await until(() => sentOf(ws, "join-open").length === 2);
+    const [first, second] = sentOf(ws, "join-open");
+    expect(second.nonce).not.toBe(first.nonce);
+    relay(ws, { type: "join-reveal", requestId: REQ, salt: toBase64Url(salt) });
+    await until(() => codes.length === 1);
+    // The code uses the nonce the relay actually forwarded: the second one.
+    expect(codes[0]).toBe(await checkCode(joinerPub, salt, fromBase64Url(second.nonce as string)));
+  });
+
   test("a device never approves its own join", async () => {
     const { account, ws } = await connected();
     await request(account, ws, { deviceId: HELLO_ID });
@@ -375,13 +442,28 @@ describe("approving (an approved phone)", () => {
 });
 
 describe("pairings", () => {
+  /** This phone asked to join `pcId` and was shown the check code: the one join a pairing may answer. */
+  async function joinedWithCode(account: AccountSocket, ws: FakeSocket, pcId = PC_ID) {
+    const codes = vi.fn();
+    account.on("checkCode", codes);
+    void account.join(pcId);
+    await until(() => sentOf(ws, "join").length === 1);
+    relay(ws, { type: "join-pending", requestId: REQ, pcId });
+    relay(ws, { type: "join-nonce", requestId: REQ, nonce: toBase64Url(new Uint8Array(32).fill(7)) });
+    await until(() => codes.mock.calls.length === 1);
+  }
+
+  async function sealed(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string }) {
+    return toBase64Url(await seal(await publicRaw(keys), enc.encode(JSON.stringify(pairing))));
+  }
+
   test("pairingSavedLikeQr", async () => {
     const { account, ws, keys } = await connected();
+    await joinedWithCode(account, ws);
     const got = vi.fn();
     account.on("pairing", got);
-    const pub = await publicRaw(keys);
-    const blob = await seal(pub, enc.encode(JSON.stringify({ pcId: PC_ID, t: "joined-token", k: KEY })));
-    relay(ws, { type: "pairing", pcId: PC_ID, sealed: toBase64Url(blob), stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "joined-token", k: KEY }),
+      stamp: STAMP });
     await until(() => sentOf(ws, "pairing-ack").length === 1);
     expect(sentOf(ws, "pairing-ack")[0]).toEqual({ type: "pairing-ack", v: 1, pcId: PC_ID, stamp: STAMP });
     // What a scan of the same pairing's QR link saves (App.connect: upsertConnection(parseUrl(link))).
@@ -393,8 +475,71 @@ describe("pairings", () => {
     expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([PC_ID]);
   });
 
+  test("unsolicitedPairingIgnored", async () => {
+    const { account, ws, keys } = await connected();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const got = vi.fn();
+    account.on("pairing", got);
+    // Anyone can seal to a public key: no join of this PC, not an account PC, so not taken.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: KEY }),
+      stamp: STAMP });
+    await settle();
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()).toHaveLength(0);
+    expect(got).not.toHaveBeenCalled();
+    expect(JSON.stringify(warn.mock.calls)).not.toContain("evil");
+    // A join that never reached its code does not count either.
+    void account.join(PC_ID);
+    await until(() => sentOf(ws, "join").length === 1);
+    relay(ws, { type: "join-pending", requestId: REQ, pcId: PC_ID });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: KEY }),
+      stamp: STAMP });
+    await settle();
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()).toHaveLength(0);
+  });
+
+  test("a join's pairing is taken once: the join is spent", async () => {
+    const { account, ws, keys } = await connected();
+    await joinedWithCode(account, ws);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "one", k: KEY }),
+      stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    expect(loadConnections()[0].endpoint.token).toBe("one");
+    // Now an account PC: a later pairing is a re-key, and is taken (rekeyPairingForAccountPcAccepted).
+    expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([PC_ID]);
+  });
+
+  test("pairingDoesNotOverwriteQr", async () => {
+    const { account, ws, keys } = await connected();
+    const qr = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=qr-token&k=${KEY}`)!;
+    upsertConnection(qr);
+    await joinedWithCode(account, ws);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "joined", k: KEY }),
+      stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1); // answered (the join is done), but not saved over
+    expect(loadConnections()).toHaveLength(1);
+    expect(loadConnections()[0].endpoint).toEqual(qr);
+    expect(localStorage.getItem(ACCOUNT_PCS_KEY)).toBeNull();
+  });
+
+  test("rekeyPairingForAccountPcAccepted", async () => {
+    const { account, ws, keys } = await connected();
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=old-token&k=${KEY}`)!);
+    localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID]));
+    const got = vi.fn();
+    account.on("pairing", got);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "new-token", k: KEY }),
+      stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    expect(loadConnections()).toHaveLength(1);
+    expect(loadConnections()[0].endpoint.token).toBe("new-token");
+    expect(got).toHaveBeenCalledTimes(1);
+  });
+
   test("a tampered pairing is not saved and not acked", async () => {
     const { account, ws, keys } = await connected();
+    await joinedWithCode(account, ws);
     const errors: unknown[] = [];
     account.on("error", (e) => errors.push(e));
     const blob = await seal(await publicRaw(keys), enc.encode(JSON.stringify({ pcId: PC_ID, t: "x", k: KEY })));
@@ -408,6 +553,7 @@ describe("pairings", () => {
 
   test("a pairing for another PC than it names is refused", async () => {
     const { account, ws, keys } = await connected();
+    await joinedWithCode(account, ws);
     const errors: unknown[] = [];
     account.on("error", (e) => errors.push(e));
     const blob = await seal(await publicRaw(keys),

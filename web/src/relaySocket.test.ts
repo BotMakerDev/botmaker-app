@@ -286,7 +286,11 @@ describe("the device frame (accounts)", () => {
 
   test("a signed-in phone sends its device frame right after the token, sealed, as text", async () => {
     const frame = '{"type":"device","deviceId":"d","publicKey":"p","idToken":"i"}';
-    setDeviceFrameSource(async () => frame);
+    const asked: string[] = [];
+    setDeviceFrameSource(async (pcId) => {
+      asked.push(pcId);
+      return frame;
+    });
     const phone = new RelaySocket(ENDPOINT);
     const relay = RelayEnd.instances[0];
     relay.open();
@@ -297,6 +301,7 @@ describe("the device frame (accounts)", () => {
     expect(JSON.parse(dec.decode(got[0].payload))).toEqual({ token: TOKEN });
     expect(got[1].kind).toBe(TEXT);
     expect(dec.decode(got[1].payload)).toBe(frame);
+    expect(asked).toEqual([PC_ID]); // the source decides by the pipe's PC (only the account's own PCs get it)
     phone.close();
   });
 

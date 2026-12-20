@@ -21,7 +21,12 @@ import type { Endpoint } from "./types";
  *     answer (a refuse too), checks the forwarded `join-reveal` salt against the commit before it shows a code (a
  *     mismatch refuses), and approves with the pairing sealed to the joiner's key. `error{of:"join-open",
  *     reason:"taken"}` means another approver won.
- *  5. `pairing{pcId, sealed, stamp}`: opened with the device key, saved as a QR scan saves it, acked with the stamp.
+ *     A request stays until the relay settles it: after `rekey-due`, `busy` or `failed` the phone may answer again,
+ *     and after a `join-open` `busy` open again with a fresh nonce.
+ *  5. `pairing{pcId, sealed, stamp}`: taken only for this phone's own join of that PC once its code was shown, or as a
+ *     re-key of a PC the account brought; opened with the device key, saved as a QR scan saves it (never over a
+ *     QR-scanned pairing), acked with the stamp. Any other pairing is ignored and not acked.
+ *  6. Pilot pipes get the `device` frame (it holds an ID token) only for the PCs of the relay's last `pcs` answer.
  *
  * Nothing here logs a token, a key, a salt, a nonce or a pairing.
  */
@@ -191,9 +196,19 @@ interface OwnJoin {
   salt: Uint8Array;
   requestId: string | null;
   nonceTaken: boolean;
+  /** The check code was shown: only now may a pairing answer this join. */
+  codeShown: boolean;
   resolve: (requestId: string) => void;
   reject: (e: Error) => void;
 }
+
+/**
+ * Relay errors after which the request stays, for this opener to answer again (AccountHub: `rekey-due` keeps it for
+ * after the re-key; `busy` never ran; `failed` was a store error). Any other error settles it.
+ */
+const RETRYABLE = new Set(["rekey-due", "busy", "failed"]);
+/** A join request's life on the relay (AccountHub.JOIN_TTL); a held one older than this is forgotten. */
+const JOIN_TTL_MS = 10 * 60_000;
 
 /** A request this phone may approve. */
 interface Request {
@@ -205,6 +220,10 @@ interface Request {
   nonce: Uint8Array | null;
   /** Set once the reveal matched the commit. */
   verified: boolean;
+  /** An approve or refuse is out and not refused by the relay: no second one. */
+  answering: boolean;
+  /** When the join-request came (Date.now()). */
+  at: number;
 }
 
 /** Messages that need the device proved first (the relay refuses them with `no-device` otherwise). */
@@ -234,6 +253,8 @@ export function connectAccount(
   };
 
   let deviceId = storedDeviceId();
+  /** The account's own PCs, from the relay's last `pcs` answer; null until one came. */
+  let ownPcs: Set<string> | null = null;
   /** The id named in the outstanding proof: the stored one (hello) or "" (register); null when none is due. */
   let proving: string | null = null;
   let authed = false;
@@ -330,7 +351,12 @@ export function connectAccount(
   function provedAs(id: string) {
     proved = true;
     deviceId = id;
-    setDeviceFrameSource(async () => deviceFrame(id, await pub, await getIdToken(false)));
+    // The frame carries an ID token: only for a PC the relay lists as this account's own. A PC paired by QR that
+    // someone else owns gets nothing, and neither does any PC before the list is known (a later pipe sends it).
+    setDeviceFrameSource(async (pcId) => {
+      if (!ownPcs?.has(pcId)) return null;
+      return deviceFrame(id, await pub, await getIdToken(false));
+    });
     flush();
     emit("device", { deviceId: id });
   }
@@ -351,6 +377,7 @@ export function connectAccount(
           const list = m.list.filter((e): e is PcEntry => typeof e === "object" && e !== null && isId(e.pcId)
             && isText(e.name) && typeof e.online === "boolean" && typeof e.approved === "boolean")
             .map((e) => ({ pcId: e.pcId, name: e.name, online: e.online, approved: e.approved }));
+          ownPcs = new Set(list.map((e) => e.pcId));
           for (const w of pcsWaiting.splice(0)) w.resolve(list);
           emit("pcs", list);
         }
@@ -424,6 +451,7 @@ export function connectAccount(
     const nonce = fromBase64Url(m.nonce);
     write("join-reveal", { requestId: j.requestId, salt: toBase64Url(j.salt) });
     const code = await checkCode(await pub, j.salt, nonce);
+    j.codeShown = true;
     emit("checkCode", { requestId: j.requestId!, pcId: j.pcId, code, role: "joiner" });
   }
 
@@ -433,9 +461,12 @@ export function connectAccount(
       return;
     }
     if (requests.has(m.requestId)) return;
+    // An answered request stays until the relay settles it, and an approve's success is silent: forget the old ones.
+    const now = Date.now();
+    for (const [id, r] of requests) if (now - r.at > JOIN_TTL_MS) requests.delete(id);
     requests.set(m.requestId, {
       requestId: m.requestId, pcId: m.pcId, deviceId: m.deviceId, publicKey: fromBase64Url(m.publicKey),
-      commit: fromBase64Url(m.commit), nonce: null, verified: false,
+      commit: fromBase64Url(m.commit), nonce: null, verified: false, answering: false, at: now,
     });
     emit("joinRequest", { requestId: m.requestId, pcId: m.pcId, deviceId: m.deviceId, deviceName: m.deviceName });
   }
@@ -461,6 +492,14 @@ export function connectAccount(
     if (!isId(m.pcId) || !isText(m.sealed) || !isBase64UrlBytes(m.stamp, 16)) return;
     const pcId = m.pcId;
     const stamp = m.stamp;
+    // Anyone, a hostile relay too, can seal to a public key. Taken only as the answer to this phone's own join of
+    // that PC once its code was shown, or as a re-key of a pairing the account brought.
+    const join = joins.find((j) => j.pcId === pcId && j.requestId !== null && j.codeShown);
+    const accountPc = accountPcs().includes(pcId);
+    if (!join && !accountPc) {
+      console.warn("account: pairing not asked for, ignored", pcId);
+      return;
+    }
     let endpoint: Endpoint;
     try {
       const pair = await keys;
@@ -474,10 +513,14 @@ export function connectAccount(
       emit("error", { of: "pairing", reason: "tampered" });
       return;
     }
+    if (join) joins.splice(joins.indexOf(join), 1); // the join is answered: no second pairing for it
+    // A pairing the user scanned by QR is never replaced: one saved for this PC that the account did not bring.
+    const qrHeld = !accountPc && loadConnections().some((c) => c.endpoint.relay?.pcId === pcId);
+    write("pairing-ack", { pcId, stamp });
+    if (qrHeld) return;
     // Saved exactly as a QR scan saves it (App.connect), so Pilot itself needs no change.
     upsertConnection(endpoint);
     rememberAccountPc(pcId);
-    write("pairing-ack", { pcId, stamp });
     emit("pairing", { pcId, endpoint });
   }
 
@@ -508,7 +551,21 @@ export function connectAccount(
           emit("joinTaken", { requestId: e.requestId });
           return;
         }
-        if (e.requestId && e.reason !== "busy") requests.delete(e.requestId);
+        if (e.requestId) {
+          const r = requests.get(e.requestId);
+          // Busy: the relay never ran it, so the request is not opened; open() may send a fresh nonce.
+          if (r && e.reason === "busy") r.nonce = null;
+          else requests.delete(e.requestId);
+        }
+        break;
+      case "approve":
+      case "refuse":
+        if (e.requestId) {
+          const r = requests.get(e.requestId);
+          // The request stays on the relay for this opener (re-key due, busy, store failure): answer again later.
+          if (r && RETRYABLE.has(e.reason)) r.answering = false;
+          else requests.delete(e.requestId);
+        }
         break;
       case "hello-device":
         if (e.reason === "unknown-device") {
@@ -555,7 +612,7 @@ export function connectAccount(
       const c = await commit(await pub, salt);
       return new Promise<string>((resolve, reject) => {
         if (closed) return reject(new Error("account socket closed"));
-        joins.push({ pcId, salt, requestId: null, nonceTaken: false, resolve, reject });
+        joins.push({ pcId, salt, requestId: null, nonceTaken: false, codeShown: false, resolve, reject });
         write("join", { pcId, commit: toBase64Url(c) });
       });
     },
@@ -567,19 +624,22 @@ export function connectAccount(
     async approve(requestId: string) {
       const r = approverRequest(requestId);
       if (!r.nonce || !r.verified) throw new Error("not revealed and checked yet");
+      if (r.answering) throw new Error("already answered");
       // An approved phone can approve only because it holds the PC's pairing.
       const saved = loadConnections().find((c) => c.endpoint.relay?.pcId === r.pcId)?.endpoint;
       if (!saved?.relay) throw new Error("this phone has no pairing for that PC");
       const plaintext = new TextEncoder().encode(JSON.stringify({ pcId: r.pcId, t: saved.token, k: saved.relay.key }));
       const sealed = await seal(r.publicKey, plaintext);
-      if (!requests.has(requestId)) throw new Error("the request went meanwhile");
-      requests.delete(requestId);
+      if (requests.get(requestId) !== r || r.answering) throw new Error("the request changed meanwhile");
+      // Kept until the relay settles it: a retryable error lets approve() run again (see error()).
+      r.answering = true;
       write("approve", { requestId, sealed: toBase64Url(sealed) });
     },
     async refuse(requestId: string) {
       const r = approverRequest(requestId);
+      if (r.answering) throw new Error("already answered");
       if (!r.nonce) sendOpen(r);
-      requests.delete(requestId);
+      r.answering = true;
       write("refuse", { requestId });
     },
     devices() {
