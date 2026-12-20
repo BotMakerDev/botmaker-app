@@ -15,7 +15,8 @@ import { hkdf } from "./relayCrypto";
  *   info = "botmaker-device-proof-v1", 32 bytes); mac = HMAC-SHA256(key, nonce || UTF-8(deviceId)).
  * - Re-key proof (rekey-auth-golden.json, core's RelayAccount.rekeyAuth): key = HKDF-SHA256(ikm = raw old k,
  *   salt = empty, info = "botmaker-rekey-v1", 32 bytes); auth = base64url(HMAC-SHA256(key,
- *   UTF-8(pcId) || 0x00 || UTF-8(t) || 0x00 || UTF-8(k))), t and k the new pairing's.
+ *   UTF-8(pcId) || 0x00 || UTF-8(t) || 0x00 || UTF-8(k))), t and k the new pairing's. The pairing carries `auths`,
+ *   one such entry per old key the PC kept (its last 4, newest first).
  *
  * Nothing here logs a key, a token or a plaintext.
  */
@@ -31,14 +32,18 @@ const X25519 = { name: "X25519" } as const;
 
 /**
  * What a sealed pairing holds: the PC, its pairing token and its relay key, as core writes them; a re-key's also
- * carries `auth`, the PC's proof under the relay key the phone held before (rekeyAuth).
+ * carries `auths`, newest first, the PC's proof under each of its last old relay keys (rekeyAuth), so a phone that
+ * missed re-keys still finds one under the key it holds.
  */
 export interface SealedPairing {
   pcId: string;
   t: string;
   k: string;
-  auth?: string;
+  auths?: string[];
 }
+
+/** At most this many `auths` entries are checked: core sends 4. */
+const MAX_AUTHS = 8;
 
 /** A copy whose buffer is a plain ArrayBuffer, which Web Crypto's typings ask for. */
 function buf(u: Uint8Array): Uint8Array<ArrayBuffer> {
@@ -267,7 +272,9 @@ export async function openSealed(priv: CryptoKey, devicePubRaw: Uint8Array, blob
     throw new Error("sealed blob is not a pairing");
   }
   const out: SealedPairing = { pcId: o.pcId, t: o.t, k: o.k };
-  if (typeof o.auth === "string") out.auth = o.auth;
+  if (Array.isArray(o.auths)) {
+    out.auths = o.auths.filter((a): a is string => typeof a === "string").slice(0, MAX_AUTHS);
+  }
   return out;
 }
 
@@ -288,14 +295,21 @@ export async function rekeyAuth(oldK: string, pcId: string, t: string, k: string
   return toBase64Url(await rekeyMac(oldK, pcId, t, k));
 }
 
-/** Whether `p.auth` proves `p` under `heldK`, the relay key this phone holds for `p.pcId`; compared in constant time. */
+/**
+ * Whether any entry of `p.auths` proves `p` under `heldK`, the relay key this phone holds for `p.pcId`; each entry
+ * compared in constant time.
+ */
 export async function rekeyAuthValid(heldK: string, p: SealedPairing): Promise<boolean> {
-  if (!isBase64UrlBytes(p.auth, KEY_BYTES)) return false;
+  if (!p.auths?.length) return false;
+  let expected: Uint8Array;
   try {
-    return sameBytes(await rekeyMac(heldK, p.pcId, p.t, p.k), fromBase64Url(p.auth));
+    expected = await rekeyMac(heldK, p.pcId, p.t, p.k);
   } catch {
     return false; // a held key that is not base64url
   }
+  let ok = false;
+  for (const a of p.auths) if (isBase64UrlBytes(a, KEY_BYTES) && sameBytes(expected, fromBase64Url(a))) ok = true;
+  return ok;
 }
 
 // ---- commit then reveal

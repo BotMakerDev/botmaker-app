@@ -25,7 +25,8 @@ import type { Endpoint } from "./types";
  *     and after a `join-open` `busy` open again with a fresh nonce.
  *  5. `pairing{pcId, sealed, stamp}`: taken only for this phone's own join of that PC once its code was shown (kept
  *     in localStorage for 10 minutes, so it survives a reconnect), or as a re-key of a pairing this phone holds (QR
- *     or account) whose `auth` verifies under the held relay key (seal.rekeyAuthValid; the relay cannot make it).
+ *     or account) when one of its `auths` verifies under the held relay key (seal.rekeyAuthValid; the relay cannot
+ *     make one). A held PC's pairing that fails is said once per socket as `rejoinNeeded`.
  *     Opened with the device key, saved as a QR scan saves it (replacing the old pairing), then acked with the stamp.
  *     Any other pairing is ignored, never saved and never acked. A pcs answer forgets the account PCs not in it.
  *  6. Pilot pipes get the `device` frame (it holds an ID token) only for the PCs of the relay's last `pcs` answer.
@@ -85,6 +86,11 @@ export interface AccountEvents {
   revealMismatch: { requestId: string };
   /** A pairing arrived and was saved like a QR scan. */
   pairing: { pcId: string; endpoint: Endpoint };
+  /**
+   * A re-key for a PC this phone holds a pairing for did not prove itself under the held key (missed too many
+   * re-keys, or not from that PC): ignored, so the app may offer a join through the account. Once per PC per socket.
+   */
+  rejoinNeeded: { pcId: string };
   pcs: PcEntry[];
   devices: DeviceEntry[];
   /** The device id, once proved (registered or said hello). */
@@ -324,6 +330,8 @@ export function connectAccount(
   let deviceId = storedDeviceId();
   /** The account's own PCs, from the relay's last `pcs` answer; null until one came. */
   let ownPcs: Set<string> | null = null;
+  /** The PCs this socket already said `rejoinNeeded` for. */
+  const rejoinSaid = new Set<string>();
   /** The id named in the outstanding proof: the stored one (hello) or "" (register); null when none is due. */
   let proving: string | null = null;
   let authed = false;
@@ -568,8 +576,8 @@ export function connectAccount(
     // Anyone, a hostile relay too, can seal to a public key. Taken only:
     // - as the answer to this phone's own join of that PC once its code was shown (kept across reconnects: the relay
     //   re-sends an unacked pairing after hello-device), the user's explicit choice, so it replaces a QR pairing;
-    // - as a re-key of a pairing this phone holds (QR or account), when its `auth` proves it under the held relay
-    //   key: only that PC knows the key, so no relay-supplied list enters the decision.
+    // - as a re-key of a pairing this phone holds (QR or account), when one of its `auths` proves it under the held
+    //   relay key: only that PC knows the key, so no relay-supplied list enters the decision.
     const ownJoin = joins.some((j) => j.pcId === pcId && j.requestId !== null && j.codeShown)
       || keptJoins().some((j) => j.pcId === pcId && j.codeShown);
     const heldKey = loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint.relay?.key;
@@ -599,6 +607,10 @@ export function connectAccount(
       || keptJoins().some((j) => j.pcId === pcId && j.codeShown);
     if (!answersJoin && !proven) {
       console.warn("account: re-key without valid proof, ignored", pcId);
+      if (held !== undefined && !rejoinSaid.has(pcId)) {
+        rejoinSaid.add(pcId);
+        emit("rejoinNeeded", { pcId });
+      }
       return;
     }
     // The PC's joins are answered: no second pairing for them. Re-checked after the awaits (a join-refused or a

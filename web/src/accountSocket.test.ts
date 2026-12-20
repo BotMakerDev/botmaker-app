@@ -72,7 +72,7 @@ function relay(ws: FakeSocket, msg: Record<string, unknown>) {
 }
 
 /** A pairing sealed to `keys`, as the relay carries it. */
-async function sealTo(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string; auth?: string }) {
+async function sealTo(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string; auths?: string[] }) {
   return toBase64Url(await seal(await publicRaw(keys), enc.encode(JSON.stringify(pairing))));
 }
 
@@ -411,7 +411,7 @@ describe("approving (an approved phone)", () => {
     // The PC re-keys and the relay brings this phone its new pairing, with the PC's proof under the held key.
     const auth = await rekeyAuth(KEY, PC_ID, "new-token", NEW_KEY);
     relay(ws, { type: "pairing", pcId: PC_ID,
-      sealed: await sealTo(keys, { pcId: PC_ID, t: "new-token", k: NEW_KEY, auth }), stamp: STAMP });
+      sealed: await sealTo(keys, { pcId: PC_ID, t: "new-token", k: NEW_KEY, auths: [auth] }), stamp: STAMP });
     await until(() => sentOf(ws, "pairing-ack").length === 1);
     await account.approve(REQ);
     await until(() => sentOf(ws, "approve").length === 2);
@@ -485,7 +485,10 @@ describe("pairings", () => {
     await until(() => codes.mock.calls.length === 1);
   }
 
-  async function sealed(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string; auth?: string }) {
+  async function sealed(
+    keys: CryptoKeyPair,
+    pairing: { pcId: string; t: string; k: string; auths?: unknown; auth?: string },
+  ) {
     return toBase64Url(await seal(await publicRaw(keys), enc.encode(JSON.stringify(pairing))));
   }
 
@@ -605,10 +608,64 @@ describe("pairings", () => {
     expect(await rekeyAuth(R.oldK, R.pcId, R.t, R.k)).toBe(R.auth);
   });
 
-  /** A re-key pairing as the PC makes it: the new t and k, with the proof under `heldKey`. */
-  async function rekey(keys: CryptoKeyPair, t: string, heldKey = KEY) {
-    return sealed(keys, { pcId: PC_ID, t, k: NEW_KEY, auth: await rekeyAuth(heldKey, PC_ID, t, NEW_KEY) });
+  /** A re-key pairing as the PC makes it: the new t and k, with the proofs under `oldKeys`, newest first. */
+  async function rekey(keys: CryptoKeyPair, t: string, ...oldKeys: string[]) {
+    const kept = oldKeys.length ? oldKeys : [KEY];
+    const auths = await Promise.all(kept.map((old) => rekeyAuth(old, PC_ID, t, NEW_KEY)));
+    return sealed(keys, { pcId: PC_ID, t, k: NEW_KEY, auths });
   }
+
+  /** Two more 32-byte keys: a PC's relay keys between KEY (held) and NEW_KEY. */
+  const MIDDLE_KEY = toBase64Url(new Uint8Array(32).fill(9));
+  const OTHER_KEY = toBase64Url(new Uint8Array(32).fill(5));
+
+  test("rekeyAcceptedAfterMissedRekey", async () => {
+    const { ws, keys } = await connected();
+    // The phone holds KEY; it was offline through the re-key KEY -> MIDDLE_KEY, and this one is MIDDLE_KEY -> NEW_KEY.
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=old-token&k=${KEY}`)!);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "after-two", MIDDLE_KEY, KEY), stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    expect(loadConnections()[0].endpoint.token).toBe("after-two");
+    expect(loadConnections()[0].endpoint.relay?.key).toBe(NEW_KEY);
+  });
+
+  test("rejoinNeededWhenNoAuthVerifies", async () => {
+    const { account, ws, keys } = await connected();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const held = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=old-token&k=${KEY}`)!;
+    upsertConnection(held);
+    const rejoin = vi.fn();
+    account.on("rejoinNeeded", rejoin);
+    // The held key is older than every kept one: no entry verifies.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "x", MIDDLE_KEY, OTHER_KEY), stamp: STAMP });
+    await until(() => rejoin.mock.calls.length === 1);
+    expect(rejoin).toHaveBeenCalledWith({ pcId: PC_ID });
+    // No proof at all: the same, said once per PC per socket.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "y", k: NEW_KEY }),
+      stamp: STAMP });
+    await settle();
+    expect(rejoin).toHaveBeenCalledTimes(1);
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()[0].endpoint).toEqual(held);
+    // A new socket says it again.
+    ws.close(1006, "");
+    const next = await connected({ keys });
+    const again = vi.fn();
+    next.account.on("rejoinNeeded", again);
+    relay(next.ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "y", k: NEW_KEY }),
+      stamp: STAMP });
+    await until(() => again.mock.calls.length === 1);
+  });
+
+  test("a pcId this phone holds nothing for never asks for a re-join", async () => {
+    const { account, ws, keys } = await connected();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const rejoin = vi.fn();
+    account.on("rejoinNeeded", rejoin);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "x", OTHER_KEY), stamp: STAMP });
+    await settle();
+    expect(rejoin).not.toHaveBeenCalled();
+  });
 
   test("rekeyWithValidAuthReplacesQr", async () => {
     const { ws, keys } = await connected();
@@ -630,12 +687,17 @@ describe("pairings", () => {
     await ownPcsAre(account, ws, [PC_ID]);
     const got = vi.fn();
     account.on("pairing", got);
-    // Proof under a key this phone does not hold (the relay's guess), then a proof for other values, then garbage.
+    // Proof under a key this phone does not hold (the relay's guess), then a proof for other values, then garbage,
+    // then not an array, then the old single `auth` field (no longer read).
     relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "evil", NEW_KEY), stamp: STAMP });
     relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys,
-      { pcId: PC_ID, t: "evil", k: NEW_KEY, auth: await rekeyAuth(KEY, PC_ID, "other", NEW_KEY) }), stamp: STAMP });
+      { pcId: PC_ID, t: "evil", k: NEW_KEY, auths: [await rekeyAuth(KEY, PC_ID, "other", NEW_KEY)] }), stamp: STAMP });
     relay(ws, { type: "pairing", pcId: PC_ID,
-      sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: NEW_KEY, auth: "not-a-mac" }), stamp: STAMP });
+      sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: NEW_KEY, auths: ["not-a-mac", 7] }), stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys,
+      { pcId: PC_ID, t: "evil", k: NEW_KEY, auths: await rekeyAuth(KEY, PC_ID, "evil", NEW_KEY) }), stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys,
+      { pcId: PC_ID, t: "evil", k: NEW_KEY, auth: await rekeyAuth(KEY, PC_ID, "evil", NEW_KEY) }), stamp: STAMP });
     await settle();
     expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
     expect(loadConnections()).toHaveLength(1);
