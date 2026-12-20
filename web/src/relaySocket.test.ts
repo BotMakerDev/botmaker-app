@@ -17,7 +17,7 @@ import type { Endpoint } from "./types";
 
 const GOLDEN_PATH = join(process.cwd(), "src", "relay-golden.json");
 /** The digest of botmaker-relay's `src/test/resources/relay-messages-golden.json`. Update both together. */
-const GOLDEN_SHA256 = "82d9ce57a287766b493d620436bee8f8278a929ed6fc370ad840740cee938aec";
+const GOLDEN_SHA256 = "456306f59ab812d7963215bf2835b3c40f5bfa1397c0dc9d72153a01ce7c18e5";
 
 /** Bytes 0x00..0x1f, base64url without padding. */
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
@@ -202,7 +202,7 @@ describe("relayMessagesGoldenParses", () => {
       const msg = parseRelayMessage(json);
       expect(msg, name).not.toBeNull();
       expect(name.startsWith(msg!.type), name).toBe(true);
-      const field = msg!.connId ?? msg!.token ?? msg!.salt;
+      const field = msg!.connId ?? msg!.token ?? msg!.salt ?? msg!.of;
       expect(writeRelayMessage(msg!.type, field), name).toBe(json);
     }
   });
@@ -555,6 +555,16 @@ describe("registerPush", () => {
     ]);
     expect(parseRelayMessage(clear(relay)[2])).toEqual({ type: "unregister-push", token: FCM });
     expect(pairedEvents).toBe(1);
+  });
+
+  test("the relay's push-ack and push-nack reach onpushanswer, in order; a bad one is ignored", async () => {
+    const { phone, relay } = await paired({ pairedFirst: false });
+    const answers: [string, boolean][] = [];
+    phone.onpushanswer = (of, stored) => answers.push([of, stored]);
+    relay.text(writeRelayMessage("push-ack", "register-push"));
+    relay.text(writeRelayMessage("push-nack", "unregister-push"));
+    relay.text('{"type":"push-ack","v":1}');
+    expect(answers).toEqual([["register-push", true], ["unregister-push", false]]);
   });
 });
 

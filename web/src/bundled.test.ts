@@ -43,4 +43,10 @@ describe("the app runs its bundled code, never the relay's page", () => {
     expect(PRIVACY_BROWSER).toContain("served by the relay");
     expect(PRIVACY_RELAY).not.toContain("browser");
   });
+
+  test("forgetting a relay PC says what the phone keeps, and for how long", async () => {
+    const { FORGET_KEEPS } = await import("./ConnectScreen");
+    expect(FORGET_KEEPS).toBe(
+      "Until the relay confirms, this phone keeps what it needs to stop notifications (at most 7 days).");
+  });
 });

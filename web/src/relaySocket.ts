@@ -70,12 +70,14 @@ export interface RelayMessage {
   connId?: string;
   token?: string;
   salt?: string;
+  of?: string;
 }
 
 /** The field each message type carries, if any. */
-const FIELDS: Record<string, "connId" | "token" | "salt" | null> = {
+const FIELDS: Record<string, "connId" | "token" | "salt" | "of" | null> = {
   incoming: "connId", replaced: null, paired: "connId", refused: "connId", wake: null, "forget-push": null,
   offline: null, busy: null, "register-push": "token", "unregister-push": "token", hello: "salt",
+  "push-ack": "of", "push-nack": "of",
 };
 
 /** Reads one relay message; null for anything that is not a valid version-1 message (as the relay's own parse). */
@@ -159,6 +161,11 @@ export class RelaySocket {
   private pushQueue: string[] = [];
   /** Raised once, when the relay says `paired`: from then on push messages go out at once. */
   onrelaypaired: (() => void) | null = null;
+  /**
+   * The relay's answer to a push change this socket sent, in the order sent: `of` names it (`register-push`,
+   * `unregister-push`), `stored` is false on `push-nack` (relay busy, database down, or over the cap): try later.
+   */
+  onpushanswer: ((of: string, stored: boolean) => void) | null = null;
   /** What the relay said before it closed: `offline` or `busy`. */
   private note: string | null = null;
   /** Bytes the app sent that are not yet on the socket. */
@@ -280,6 +287,8 @@ export class RelaySocket {
         this.sendPushQueue();
         this.onrelaypaired?.();
       }
+    } else if ((msg.type === "push-ack" || msg.type === "push-nack") && msg.of) {
+      this.onpushanswer?.(msg.of, msg.type === "push-ack");
     } else if (msg.type === "offline") {
       this.note = OFFLINE;
     } else if (msg.type === "busy") {

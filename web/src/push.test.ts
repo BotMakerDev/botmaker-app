@@ -183,20 +183,28 @@ describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
   const A = "mfrggzdfmztwq2lknnwg23tpob";
   const B = "nbswy3dpeb3w64tmmqqgc3tpob";
 
-  /** Short relay sockets the test settles: paired (then the unregister is recorded), refused, dropped or silent. */
-  function opener(outcome: "paired" | "refused" | "drop" | "silent") {
+  /**
+   * Short relay sockets the test settles: paired then the relay acks the unregister ("paired"), nacks it
+   * ("nacked"), or never answers it (an old relay: "unanswered"); refused, dropped or silent.
+   */
+  function opener(outcome: "paired" | "nacked" | "unanswered" | "refused" | "drop" | "silent") {
     const opened: { pcId: string; unregistered: string[]; closed: boolean }[] = [];
     const open = (ep: { relay?: { pcId: string } }) => {
       const record = { pcId: ep.relay!.pcId, unregistered: [] as string[], closed: false };
       opened.push(record);
       const s = {
         onrelaypaired: null as (() => void) | null,
+        onpushanswer: null as ((of: string, stored: boolean) => void) | null,
         onclose: null as ((ev: { code: number; reason: string }) => void) | null,
-        unregisterPush: (t: string) => void record.unregistered.push(t),
+        unregisterPush: (t: string) => {
+          record.unregistered.push(t);
+          if (outcome === "unanswered") return;
+          queueMicrotask(() => s.onpushanswer?.("unregister-push", outcome === "paired"));
+        },
         close: () => void (record.closed = true),
       };
       queueMicrotask(() => {
-        if (outcome === "paired") s.onrelaypaired?.();
+        if (outcome === "paired" || outcome === "nacked" || outcome === "unanswered") s.onrelaypaired?.();
         else if (outcome === "refused") s.onclose?.({ code: 1008, reason: "The pairing changed: scan the code again." });
         else if (outcome === "drop") s.onclose?.({ code: 1000, reason: "This PC is offline." });
       });
@@ -217,6 +225,72 @@ describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
     plugin.permission = "granted";
   });
 
+  const pcIds = (debts: { pcId: string }[]) => debts.map((d) => d.pcId);
+
+  test("a relay push-nack, or no answer at all, leaves a debt", async () => {
+    vi.useFakeTimers();
+    try {
+      const push = await loadPush();
+      expect(await push.forgetRelayPush(relayEp(A), opener("nacked").open as never)).toBe("failed");
+      const old = push.forgetRelayPush(relayEp(B), opener("unanswered").open as never);
+      await vi.advanceTimersByTimeAsync(push.UNREGISTER_TIMEOUT_MS);
+      expect(await old).toBe("failed");
+      expect(pcIds(push.pushDebts())).toEqual([A, B]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a debt keeps only what its socket needs, never the PC's label", async () => {
+    const push = await loadPush();
+    await push.forgetRelayPush({ ...relayEp(A), label: "My desk" } as never, opener("drop").open as never);
+    const stored = JSON.parse(localStorage.getItem("botpilot.pushDebts")!);
+    expect(Object.keys(stored[0]).sort())
+      .toEqual(["attempts", "createdAt", "host", "key", "pcId", "port", "secure", "token"]);
+  });
+
+  test("a debt expires after 7 days, tried or not", async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date("2026-12-01T00:00:00Z"));
+      const push = await loadPush();
+      await push.forgetRelayPush(relayEp(A), opener("drop").open as never);
+      vi.setSystemTime(Date.now() + push.DEBT_MAX_AGE_MS - 1000);
+      expect(pcIds(push.pushDebts())).toEqual([A]);
+      vi.setSystemTime(Date.now() + 2000);
+      const retry = opener("drop");
+      await push.retryPushDebts([], retry.open as never);
+      expect(retry.opened).toEqual([]);
+      expect(push.pushDebts()).toEqual([]);
+      expect(localStorage.getItem("botpilot.pushDebts")).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a debt is dropped after 10 failed attempts", async () => {
+    const push = await loadPush();
+    await push.forgetRelayPush(relayEp(A), opener("drop").open as never);   // attempt 1
+    let sockets = 1;
+    for (let i = 2; i <= push.DEBT_MAX_ATTEMPTS; i++) {
+      const retry = opener("drop");
+      await push.retryPushDebts([], retry.open as never);
+      sockets += retry.opened.length;
+    }
+    expect(sockets).toBe(push.DEBT_MAX_ATTEMPTS);
+    expect(push.pushDebts()).toEqual([]);
+    const after = opener("drop");
+    await push.retryPushDebts([], after.open as never);
+    expect(after.opened).toEqual([]);
+  });
+
+  test("an older build's debt (a whole saved PC) is dropped, not used", async () => {
+    localStorage.setItem("botpilot.pushDebts", JSON.stringify([relayEp(A)]));
+    const push = await loadPush();
+    expect(push.pushDebts()).toEqual([]);
+    expect(localStorage.getItem("botpilot.pushDebts")).toBeNull();
+  });
+
   test("a paired short socket sends unregister-push with this phone's token, then closes; no debt", async () => {
     const push = await loadPush();
     const { open, opened } = opener("paired");
@@ -229,7 +303,7 @@ describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
   test("an unreachable PC leaves a debt, paid at a later launch", async () => {
     const push = await loadPush();
     expect(await push.forgetRelayPush(relayEp(A), opener("drop").open as never)).toBe("failed");
-    expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([A]);
+    expect(pcIds(push.pushDebts())).toEqual([A]);
 
     const next = await loadPush(); // a later launch
     const ok = opener("paired");
@@ -251,7 +325,7 @@ describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
     const retry = opener("drop");
     await push.retryPushDebts([A], retry.open as never);
     expect(retry.opened.map((o) => o.pcId)).toEqual([B]);
-    expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([B]);
+    expect(pcIds(push.pushDebts())).toEqual([B]);
   });
 
   test("a socket that never pairs times out into a debt", async () => {
@@ -263,7 +337,7 @@ describe("forgetRelayPush (I3: a forgotten PC stops waking this phone)", () => {
       await vi.advanceTimersByTimeAsync(push.UNREGISTER_TIMEOUT_MS);
       expect(await result).toBe("failed");
       expect(opened[0].closed).toBe(true);
-      expect(push.pushDebts().map((d) => d.relay?.pcId)).toEqual([A]);
+      expect(pcIds(push.pushDebts())).toEqual([A]);
     } finally {
       vi.useRealTimers();
     }
