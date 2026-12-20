@@ -231,4 +231,10 @@ export interface Endpoint {
   port: number;
   token: string;
   secure: boolean;
+  /**
+   * Set when the phone reaches the PC through the relay (host and port are then the relay's). {@code key} is the
+   * end-to-end key from the pairing link, 43 chars of base64url; it is a secret and is kept only here, with the
+   * token, never logged and never put in a URL.
+   */
+  relay?: { pcId: string; key: string };
 }

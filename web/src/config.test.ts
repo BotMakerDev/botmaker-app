@@ -8,6 +8,7 @@ import {
   touchConnection,
   upsertConnection,
   validEndpoint,
+  wsUrl,
 } from "./config";
 import type { Endpoint } from "./types";
 
@@ -258,5 +259,134 @@ describe("initialEndpoint", () => {
     upsertConnection(ep("saved", 1));
     history.replaceState({}, "", "/?token=fromurl");
     expect(initialEndpoint()?.token).toBe("fromurl");
+  });
+});
+
+describe("relay pairing links", () => {
+  const PC_ID = "mfrggzdfmztwq2lknnwg23tpob"; // 26 chars of [a-z2-7]
+  const KEY = "A".repeat(42) + "_"; // 43 chars of base64url, as 32 bytes encode
+  const link = (id = PC_ID, frag = `t=tok&k=${KEY}`, base = "https://pilot.botmakerhub.com") =>
+    `${base}/p/${id}#${frag}`;
+
+  test("the fixtures have the shapes the PC builds", () => {
+    expect(PC_ID).toMatch(/^[a-z2-7]{26}$/);
+    expect(KEY).toHaveLength(43);
+  });
+
+  test("a relay link parses into host, 443, token, secure and the relay pcId and key", () => {
+    expect(parseUrl(link())).toEqual({
+      host: "pilot.botmakerhub.com",
+      port: 443,
+      token: "tok",
+      secure: true,
+      relay: { pcId: PC_ID, key: KEY },
+    });
+  });
+
+  test("a dev override over http keeps its port, and defaults to 80", () => {
+    const withPort = parseUrl(link(PC_ID, `t=tok&k=${KEY}`, "http://localhost:8099"));
+    expect(withPort).toMatchObject({ host: "localhost", port: 8099, secure: false });
+    expect(withPort?.relay?.pcId).toBe(PC_ID);
+    expect(parseUrl(link(PC_ID, `t=tok&k=${KEY}`, "http://relay.test"))?.port).toBe(80);
+  });
+
+  test("the order of t and k in the fragment does not matter", () => {
+    expect(parseUrl(link(PC_ID, `k=${KEY}&t=tok`))?.relay?.key).toBe(KEY);
+  });
+
+  test("a link with no token, no key, or an empty one is invalid, like any unparsable link", () => {
+    expect(parseUrl(link(PC_ID, `k=${KEY}`))).toBeNull();
+    expect(parseUrl(link(PC_ID, "t=tok"))).toBeNull();
+    expect(parseUrl(link(PC_ID, `t=&k=${KEY}`))).toBeNull();
+    expect(parseUrl(link(PC_ID, "t=tok&k="))).toBeNull();
+    expect(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}`)).toBeNull();
+  });
+
+  test("secrets in the query of a relay link are not accepted", () => {
+    expect(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}?token=tok&k=${KEY}`)).toBeNull();
+  });
+
+  test("a malformed pcId or key is invalid", () => {
+    for (const id of ["abc", PC_ID.toUpperCase(), PC_ID.slice(1), PC_ID + "a", "1" + PC_ID.slice(1)]) {
+      expect(parseUrl(link(id)), id).toBeNull();
+    }
+    expect(parseUrl(link(PC_ID, "t=tok&k=short"))).toBeNull();
+    expect(parseUrl(link(PC_ID, `t=tok&k=${"A".repeat(43)}=`))).toBeNull();
+  });
+
+  test("old direct links parse exactly as before, with no relay field", () => {
+    const direct = parseUrl("http://100.64.0.1:12345/?token=abc");
+    expect(direct).toEqual({ host: "100.64.0.1", port: 12345, token: "abc", secure: false });
+    expect(direct).not.toHaveProperty("relay");
+  });
+
+  test("wsUrl of a relay endpoint names the phone socket and carries no secret", () => {
+    const url = wsUrl(parseUrl(link())!);
+    expect(url).toBe(`wss://pilot.botmakerhub.com/relay/phone/${PC_ID}`);
+    expect(url).not.toContain("token=");
+    expect(url).not.toContain("tok");
+    expect(url).not.toContain(KEY);
+  });
+
+  test("wsUrl uses ws:// when not secure, and keeps a non-default port", () => {
+    expect(wsUrl(parseUrl(link(PC_ID, `t=tok&k=${KEY}`, "http://relay.test"))!)).toBe(
+      `ws://relay.test/relay/phone/${PC_ID}`,
+    );
+    expect(wsUrl(parseUrl(link(PC_ID, `t=tok&k=${KEY}`, "http://localhost:8099"))!)).toBe(
+      `ws://localhost:8099/relay/phone/${PC_ID}`,
+    );
+  });
+
+  test("connectionLabel is the host and (relay)", () => {
+    expect(connectionLabel(parseUrl(link())!)).toBe("pilot.botmakerhub.com (relay)");
+  });
+
+  test("validEndpoint accepts a parsed relay endpoint and rejects a bad pcId", () => {
+    const e = parseUrl(link())!;
+    expect(validEndpoint(e)).toBe(true);
+    expect(validEndpoint({ ...e, relay: { pcId: "../x", key: KEY } })).toBe(false);
+  });
+
+  test("two PCs behind the same relay are two saved entries; a re-pair of one updates it", () => {
+    const a = parseUrl(link())!;
+    const b = parseUrl(link("a".repeat(26)))!;
+    upsertConnection(a);
+    expect(upsertConnection(b)).toHaveLength(2);
+    expect(upsertConnection({ ...a, token: "fresh" })).toHaveLength(2);
+  });
+
+  test("a saved relay endpoint comes back with its relay key", () => {
+    upsertConnection(parseUrl(link())!);
+    expect(loadConnections()[0].endpoint.relay).toEqual({ pcId: PC_ID, key: KEY });
+  });
+
+  describe("initialEndpoint", () => {
+    test("served at /p/<pcId> with the fragment, it connects through the relay and clears the fragment", () => {
+      history.replaceState({}, "", `/p/${PC_ID}?x=1#t=tok&k=${KEY}`);
+      const found = initialEndpoint();
+      expect(found).toMatchObject({
+        host: location.hostname,
+        token: "tok",
+        secure: location.protocol === "https:",
+        relay: { pcId: PC_ID, key: KEY },
+      });
+      expect(location.hash).toBe("");
+      expect(location.pathname).toBe(`/p/${PC_ID}`);
+      expect(location.search).toBe("?x=1");
+      expect(location.href).not.toContain("tok");
+      expect(location.href).not.toContain(KEY);
+    });
+
+    test("a /p/ page without a usable fragment falls back to a saved connection, never to ?token=", () => {
+      upsertConnection(ep("saved", 1));
+      history.replaceState({}, "", `/p/${PC_ID}?token=nope`);
+      expect(initialEndpoint()?.host).toBe("saved");
+    });
+
+    test("a /p/ page with a broken fragment gets it cleared anyway", () => {
+      history.replaceState({}, "", `/p/${PC_ID}#t=tok`);
+      expect(initialEndpoint()).toBeNull();
+      expect(location.hash).toBe("");
+    });
   });
 });

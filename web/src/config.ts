@@ -21,8 +21,15 @@ export interface SavedConnection {
  */
 export function initialEndpoint(): Endpoint | null {
   const loc = window.location;
-  const token = new URLSearchParams(loc.search).get("token");
   const servedByStudio = loc.protocol === "http:" || loc.protocol === "https:";
+  // Served by the relay at /p/<pcId>: the secrets are in the fragment only, never in the query. Parse them,
+  // then take them out of the address bar (and the history entry) whether or not they were usable.
+  if (servedByStudio && isRelayPath(loc.pathname)) {
+    const found = loc.hash ? relayEndpoint(new URL(loc.href)) : null;
+    if (loc.hash) window.history.replaceState(window.history.state, "", loc.pathname + loc.search);
+    return found ?? loadConnections()[0]?.endpoint ?? null;
+  }
+  const token = new URLSearchParams(loc.search).get("token");
   if (servedByStudio && token) {
     return {
       host: loc.hostname,
@@ -36,21 +43,31 @@ export function initialEndpoint(): Endpoint | null {
 
 /** A human-friendly name for an endpoint: the DNS host for HTTPS/Funnel, else host:port for LAN/direct. */
 export function connectionLabel(ep: Endpoint): string {
+  if (ep.relay) return `${ep.host} (relay)`;
   return ep.secure ? ep.host : `${ep.host}:${ep.port}`;
 }
 
 /** Stable identity of an endpoint (host+port) — a re-pair with a fresh token updates the same entry. */
 function endpointKey(ep: Endpoint): string {
-  return `${ep.secure ? "wss" : "ws"}://${ep.host}:${ep.port}`;
+  const base = `${ep.secure ? "wss" : "ws"}://${ep.host}:${ep.port}`;
+  // Every PC behind one relay shares its host and port; the pcId is what tells them apart.
+  return ep.relay ? `${base}/p/${ep.relay.pcId}` : base;
 }
 
 export function wsUrl(ep: Endpoint): string {
   const proto = ep.secure ? "wss" : "ws";
+  if (ep.relay) {
+    // No token or key here: the token travels inside the first encrypted frame.
+    const defaultPort = ep.secure ? 443 : 80;
+    const authority = ep.port === defaultPort ? ep.host : `${ep.host}:${ep.port}`;
+    return `${proto}://${authority}/relay/phone/${ep.relay.pcId}`;
+  }
   return `${proto}://${ep.host}:${ep.port}/ws?token=${encodeURIComponent(ep.token)}`;
 }
 
 /** Whether a socket can be opened to this address at all: a bare host name or IP, and a real port. */
 export function validEndpoint(ep: Endpoint): boolean {
+  if (ep.relay && !PC_ID.test(ep.relay.pcId)) return false;
   if (!/^([^\s/\\?#@:[\]%]+|\[[0-9a-fA-F:.]+\])$/.test(ep.host)) return false;
   if (!Number.isInteger(ep.port) || ep.port < 1 || ep.port > 65535) return false;
   try {
@@ -152,10 +169,42 @@ export function saveOverlaysEnabled(on: boolean): void {
   }
 }
 
+/** A PC's id on the relay: 128 random bits in base32 lowercase, no padding. */
+const PC_ID = /^[a-z2-7]{26}$/;
+/** The relay key: 32 random bytes in base64url, no padding. */
+const RELAY_KEY = /^[A-Za-z0-9_-]{43}$/;
+
+/** A relay pairing link lives under /p/; anything there is read as one, and is invalid if it is malformed. */
+function isRelayPath(pathname: string): boolean {
+  return pathname.startsWith("/p/");
+}
+
+/**
+ * The endpoint of a relay link {@code <base>/p/<pcId>#t=<token>&k=<key>}, or {@code null} if the pcId, the token
+ * or the key is missing or malformed. Only the fragment is read for secrets; a query is ignored.
+ */
+function relayEndpoint(u: URL): Endpoint | null {
+  const m = /^\/p\/([^/]*)\/?$/.exec(u.pathname);
+  if (!m || !PC_ID.test(m[1])) return null;
+  const frag = new URLSearchParams(u.hash.replace(/^#/, ""));
+  const token = frag.get("t");
+  const key = frag.get("k");
+  if (!token || !key || !RELAY_KEY.test(key)) return null;
+  const secure = u.protocol === "https:";
+  return {
+    host: u.hostname,
+    port: Number(u.port) || (secure ? 443 : 80),
+    token,
+    secure,
+    relay: { pcId: m[1], key },
+  };
+}
+
 /** Parses a pasted/scanned URL like {@code http://100.64.0.1:12345/?token=abc} into an Endpoint, if valid. */
 export function parseUrl(input: string): Endpoint | null {
   try {
     const u = new URL(input.trim());
+    if (isRelayPath(u.pathname)) return relayEndpoint(u);
     const token = u.searchParams.get("token") ?? "";
     return {
       host: u.hostname,
