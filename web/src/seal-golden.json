@@ -1,0 +1,15 @@
+{
+  "about" : "Golden vector for botmaker-core Seal (task 5). The phone opens blob with devicePrivate and must get plaintext and checkCode. All binary values are lowercase hex. Keys are RFC 7748 6.1 test vectors (device = Bob, ephemeral = Alice): never use them for anything real.",
+  "encoding" : "hex",
+  "construction" : "ephemeral X25519 key e; shared = X25519(e, devicePublic); key = HKDF-SHA256(ikm = shared, salt = ephemeralPublic || devicePublic, info = 'botmaker-seal-v1', 32 bytes); AES-256-GCM, 12 zero-byte nonce, no AAD; blob = ephemeralPublic (32 bytes) || ciphertext || tag (16 bytes); commit = SHA-256(ASCII 'botmaker-commit-v1' || devicePublic || salt); checkCode = uint32_be(SHA-256(ASCII 'botmaker-check-v1' || devicePublic || salt || nonce)[0..4]) mod 1000000, zero-padded to 6 digits. salt and nonce are 32 bytes each (phone commits to salt, PC sends nonce, phone reveals)",
+  "devicePrivate" : "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb",
+  "devicePublic" : "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f",
+  "ephemeralPrivate" : "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a",
+  "ephemeralPublic" : "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a",
+  "blob" : "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6abaff9af23d281ee17eb1ea9a7bce018ce1816f93f186c3194b73427b8642ad0507211ee2a4058bff8e9818f189890d05f0ee54e4e9279f05a171f1ce2f57cfa9c37dabee90317f3aeb0f1181f5",
+  "plaintext" : "{\"pcId\":\"pc-golden-0001\",\"t\":\"golden-token\",\"k\":\"golden-key\"}",
+  "salt" : "0101010101010101010101010101010101010101010101010101010101010101",
+  "nonce" : "0202020202020202020202020202020202020202020202020202020202020202",
+  "commit" : "63e8f1db39264e07cd8fb740f756a922deafa4aab03d68d0c25c5ccb713dcd71",
+  "checkCode" : "080219"
+}

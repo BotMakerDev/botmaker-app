@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { BINARY, CLOSE, RelayCrypto, TEXT, type Opened } from "./relayCrypto";
 import {
   BUSY, MAX_QUEUED_BYTES, NOT_CONFIRMED, OFFLINE, PAIRING_CHANGED, RELAY_NOTES, RelaySocket, TAMPERED, parseRelayMessage,
-  writeRelayMessage,
+  setDeviceFrameSource, writeRelayMessage,
 } from "./relaySocket";
 import type { Endpoint } from "./types";
 
@@ -278,6 +278,34 @@ describe("the handshake", () => {
     await until(() => closes.length === 1);
     expect(relay.readyState).toBe(3);
     expect(phone.readyState).toBe(3);
+  });
+});
+
+describe("the device frame (accounts)", () => {
+  afterEach(() => setDeviceFrameSource(null));
+
+  test("a signed-in phone sends its device frame right after the token, sealed, as text", async () => {
+    const frame = '{"type":"device","deviceId":"d","publicKey":"p","idToken":"i"}';
+    setDeviceFrameSource(async () => frame);
+    const phone = new RelaySocket(ENDPOINT);
+    const relay = RelayEnd.instances[0];
+    relay.open();
+    const pc = new FakePc(relay);
+    await pc.hello();
+    await until(() => relay.binaries().length === 2, "the token and device frames");
+    const got = await pc.receive();
+    expect(JSON.parse(dec.decode(got[0].payload))).toEqual({ token: TOKEN });
+    expect(got[1].kind).toBe(TEXT);
+    expect(dec.decode(got[1].payload)).toBe(frame);
+    phone.close();
+  });
+
+  test("no frame when the source has none (not signed in, or no device yet)", async () => {
+    setDeviceFrameSource(async () => null);
+    const { pc } = await paired({ pairedFirst: false });
+    await new Promise((r) => setTimeout(r, 10));
+    await pc.receive();
+    expect(pc.got).toHaveLength(1);
   });
 });
 

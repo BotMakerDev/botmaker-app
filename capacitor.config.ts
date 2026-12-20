@@ -20,6 +20,14 @@ const config: CapacitorConfig = {
     androidScheme: "https",
     cleartext: true,
   },
+  plugins: {
+    // BotMaker account sign-in (web/src/account.ts): native Firebase Auth, config from android/app/google-services.json.
+    // Google needs `rgcfaIncludeGoogle = true` in android/variables.gradle; GitHub runs through Firebase's own OAuth.
+    FirebaseAuthentication: {
+      skipNativeAuth: false,
+      providers: ["google.com", "github.com"],
+    },
+  },
 };
 
 export default config;

@@ -1,0 +1,611 @@
+import { loadConnections, upsertConnection, validEndpoint } from "./config";
+import { setDeviceFrameSource } from "./relaySocket";
+import {
+  checkCode, commit, deviceKeys, deviceProof, fromBase64Url, isBase64UrlBytes, openSealed, publicRaw, sameBytes, seal,
+  toBase64Url,
+} from "./seal";
+import type { Endpoint } from "./types";
+
+/*
+ * The signed-in phone's account socket to the relay, `wss://<relay>/relay/account` (botmaker-relay AccountHub and
+ * RelayMessage are the other end; every message is JSON text with "v":1, bytes base64url without padding):
+ *
+ *  1. `auth{idToken}` first, then `token{idToken}` with a fresh ID token every 50 minutes.
+ *  2. The device: `register-device{publicKey, name}` the first time, `hello-device{deviceId}` after. The relay answers
+ *     `device-challenge{ePub, nonce}`; the phone answers `device-proof{deviceId, mac}` (seal.deviceProof; the id is ""
+ *     while registering), and a new device gets `device{deviceId}`. Device-scoped messages wait for the proof.
+ *  3. `pcs` -> `pcs{list}`, `devices` -> `devices{list}`, `remove-device{deviceId}`, `delete-account`.
+ *  4. Joining, commit then reveal. The joiner sends `join{pcId, commit}` for a fresh salt, gets `join-pending`, takes
+ *     ONE `join-nonce` per request (a later one is ignored), sends `join-reveal{requestId, salt}` and shows the code.
+ *     An approved phone gets `join-request{…, publicKey, commit}`; it sends `join-open{requestId, nonce}` before any
+ *     answer (a refuse too), checks the forwarded `join-reveal` salt against the commit before it shows a code (a
+ *     mismatch refuses), and approves with the pairing sealed to the joiner's key. `error{of:"join-open",
+ *     reason:"taken"}` means another approver won.
+ *  5. `pairing{pcId, sealed, stamp}`: opened with the device key, saved as a QR scan saves it, acked with the stamp.
+ *
+ * Nothing here logs a token, a key, a salt, a nonce or a pairing.
+ */
+
+export const ACCOUNT_URL = "wss://pilot.botmakerhub.com/relay/account";
+/** Where this phone keeps the device id the relay gave it. */
+export const DEVICE_ID_KEY = "botpilot.deviceId";
+/** The PCs whose pairing came through the account (sign out forgets those, and keeps QR ones). */
+export const ACCOUNT_PCS_KEY = "botpilot.accountPcs";
+/** A fresh ID token this often (they last an hour; the relay closes 5 minutes after the last one expires). */
+export const TOKEN_EVERY_MS = 50 * 60_000;
+
+const ID = /^[a-z2-7]{26}$/;
+const DEVICE_NAME_MAX = 64;
+
+export interface PcEntry {
+  pcId: string;
+  name: string;
+  online: boolean;
+  approved: boolean;
+}
+
+export interface DeviceEntry {
+  deviceId: string;
+  name: string;
+  lastSeen: string;
+}
+
+export interface JoinRequest {
+  requestId: string;
+  pcId: string;
+  deviceId: string;
+  deviceName: string;
+}
+
+export interface AccountError {
+  of: string;
+  reason: string;
+  requestId?: string;
+}
+
+export interface AccountEvents {
+  /** Another device of the account asks to join a PC this phone is approved for. */
+  joinRequest: JoinRequest;
+  /** This phone's join is stored and waits for an approver. */
+  joinPending: { requestId: string; pcId: string };
+  /** The code to compare, once the salt is revealed: as the joiner, or as the approver after the commit matched. */
+  checkCode: { requestId: string; pcId: string; code: string; role: "joiner" | "approver" };
+  /** This phone's join of the PC was refused (or its opener left). */
+  joinRefused: { pcId: string };
+  /** Another approver opened the request first: drop it from the screen. */
+  joinTaken: { requestId: string };
+  /** The joiner's reveal did not match its commit: refused, no code shown. */
+  revealMismatch: { requestId: string };
+  /** A pairing arrived and was saved like a QR scan. */
+  pairing: { pcId: string; endpoint: Endpoint };
+  pcs: PcEntry[];
+  devices: DeviceEntry[];
+  /** The device id, once proved (registered or said hello). */
+  device: { deviceId: string };
+  /** The relay does not know this device any more (removed elsewhere): its id is forgotten. */
+  deviceRemoved: Record<string, never>;
+  error: AccountError;
+  close: { code: number; reason: string };
+}
+
+type Listener<T> = (value: T) => void;
+
+export interface AccountSocket {
+  readonly deviceId: string | null;
+  pcs(): Promise<PcEntry[]>;
+  /** Asks to join `pcId`; resolves with the request id once the relay stored it. */
+  join(pcId: string): Promise<string>;
+  /** As an approver: opens the request with a fresh nonce (it alone may answer it then). */
+  open(requestId: string): Promise<void>;
+  /** Approves an opened, revealed and verified request: seals this phone's pairing of the PC to the joiner. */
+  approve(requestId: string): Promise<void>;
+  /** Refuses a request (opening it first if needed: the relay takes answers only from the opener). */
+  refuse(requestId: string): Promise<void>;
+  devices(): Promise<DeviceEntry[]>;
+  removeDevice(deviceId: string): void;
+  deleteAccount(): void;
+  on<K extends keyof AccountEvents>(event: K, fn: Listener<AccountEvents[K]>): () => void;
+  close(): void;
+}
+
+export interface AccountOptions {
+  /** The relay's account socket; the pairings it brings are saved for that same host. */
+  url?: string;
+  /** The device key pair; the app's IndexedDB one by default. */
+  keys?: Promise<CryptoKeyPair> | CryptoKeyPair;
+  /** The name the account's device list shows for this phone. */
+  deviceName?: string;
+}
+
+/** The text frame a signed-in phone sends on a Pilot pipe after the token (botmaker-core PhoneBridge.device). */
+export function deviceFrame(deviceId: string, pubRaw: Uint8Array, idToken: string): string {
+  return JSON.stringify({ type: "device", deviceId, publicKey: toBase64Url(pubRaw), idToken });
+}
+
+function storedDeviceId(): string | null {
+  try {
+    const id = localStorage.getItem(DEVICE_ID_KEY);
+    return id && ID.test(id) ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeDeviceId(id: string | null) {
+  try {
+    if (id) localStorage.setItem(DEVICE_ID_KEY, id);
+    else localStorage.removeItem(DEVICE_ID_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Forgets this phone's device id (sign out, or removed): the next account socket registers anew. */
+export function forgetDeviceId(): void {
+  storeDeviceId(null);
+}
+
+/** The PCs whose pairing the account brought. */
+export function accountPcs(): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY) ?? "[]") as unknown;
+    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function rememberAccountPc(pcId: string) {
+  const list = accountPcs();
+  if (list.includes(pcId)) return;
+  try {
+    localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([...list, pcId]));
+  } catch {
+    /* ignore */
+  }
+}
+
+function defaultName(): string {
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  return /Android/i.test(ua) ? "BotPilot on Android" : "BotPilot in a browser";
+}
+
+/** One message read off the socket, if it is a version-1 object with a type. */
+function parse(text: string): Record<string, unknown> | null {
+  try {
+    const o = JSON.parse(text) as unknown;
+    if (typeof o !== "object" || o === null || Array.isArray(o)) return null;
+    const m = o as Record<string, unknown>;
+    return m.v === 1 && typeof m.type === "string" ? m : null;
+  } catch {
+    return null;
+  }
+}
+
+const isId = (v: unknown): v is string => typeof v === "string" && ID.test(v);
+const isText = (v: unknown): v is string => typeof v === "string";
+
+/** A join this phone made: before `join-pending` it has no request id. */
+interface OwnJoin {
+  pcId: string;
+  salt: Uint8Array;
+  requestId: string | null;
+  nonceTaken: boolean;
+  resolve: (requestId: string) => void;
+  reject: (e: Error) => void;
+}
+
+/** A request this phone may approve. */
+interface Request {
+  requestId: string;
+  pcId: string;
+  deviceId: string;
+  publicKey: Uint8Array;
+  commit: Uint8Array;
+  nonce: Uint8Array | null;
+  /** Set once the reveal matched the commit. */
+  verified: boolean;
+}
+
+/** Messages that need the device proved first (the relay refuses them with `no-device` otherwise). */
+const DEVICE_SCOPED = new Set(["join", "join-open", "join-reveal", "approve", "refuse", "pairing-ack"]);
+
+/**
+ * Opens the account socket. `getIdToken(forceRefresh)` gives the signed-in user's Firebase ID token (account.ts).
+ */
+export function connectAccount(
+  getIdToken: (forceRefresh: boolean) => Promise<string>,
+  opts: AccountOptions = {},
+): AccountSocket {
+  const url = opts.url ?? ACCOUNT_URL;
+  const relayAt = new URL(url);
+  const secure = relayAt.protocol === "wss:";
+  const relayHost = relayAt.hostname;
+  const relayPort = Number(relayAt.port) || (secure ? 443 : 80);
+  const keys = Promise.resolve(opts.keys ?? deviceKeys());
+  const pub = keys.then(publicRaw);
+  // Not awaited by anything else at first: a failure here is the socket's, below.
+  pub.catch(() => undefined);
+  const name = (opts.deviceName ?? defaultName()).slice(0, DEVICE_NAME_MAX);
+
+  const listeners = new Map<string, Set<Listener<never>>>();
+  const emit = <K extends keyof AccountEvents>(event: K, value: AccountEvents[K]) => {
+    for (const fn of listeners.get(event) ?? []) (fn as Listener<AccountEvents[K]>)(value);
+  };
+
+  let deviceId = storedDeviceId();
+  /** The id named in the outstanding proof: the stored one (hello) or "" (register); null when none is due. */
+  let proving: string | null = null;
+  let authed = false;
+  let proved = false;
+  let closed = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
+  const queue: { type: string; text: string }[] = [];
+  const pcsWaiting: { resolve: (l: PcEntry[]) => void; reject: (e: Error) => void }[] = [];
+  const devicesWaiting: { resolve: (l: DeviceEntry[]) => void; reject: (e: Error) => void }[] = [];
+  const joins: OwnJoin[] = [];
+  const requests = new Map<string, Request>();
+
+  const ws = new WebSocket(url);
+
+  const write = (type: string, fields: Record<string, unknown> = {}) => {
+    if (closed) return;
+    queue.push({ type, text: JSON.stringify({ type, v: 1, ...fields }) });
+    flush();
+  };
+
+  /** Sends what may go now, in order; device-scoped messages wait for the proof. */
+  function flush() {
+    if (!authed || closed || ws.readyState !== WebSocket.OPEN) return;
+    for (let i = 0; i < queue.length; ) {
+      if (DEVICE_SCOPED.has(queue[i].type) && !proved) {
+        i++;
+        continue;
+      }
+      ws.send(queue[i].text);
+      queue.splice(i, 1);
+    }
+  }
+
+  function finish(code: number, reason: string) {
+    if (closed) return;
+    closed = true;
+    if (timer) clearInterval(timer);
+    timer = null;
+    const gone = new Error(reason || "account socket closed");
+    for (const w of pcsWaiting.splice(0)) w.reject(gone);
+    for (const w of devicesWaiting.splice(0)) w.reject(gone);
+    for (const j of joins.splice(0)) if (!j.requestId) j.reject(gone);
+    requests.clear();
+    if (reason === "Device removed") {
+      deviceId = null;
+      storeDeviceId(null);
+      setDeviceFrameSource(null);
+      emit("deviceRemoved", {});
+    }
+    emit("close", { code, reason });
+  }
+
+  ws.onopen = async () => {
+    let token: string;
+    let raw: Uint8Array;
+    try {
+      raw = await pub;
+      token = await getIdToken(false);
+    } catch {
+      ws.close(1000);
+      finish(1000, "Not signed in");
+      return;
+    }
+    if (closed || ws.readyState !== WebSocket.OPEN) return;
+    ws.send(JSON.stringify({ type: "auth", v: 1, idToken: token }));
+    authed = true;
+    if (deviceId) {
+      proving = deviceId;
+      ws.send(JSON.stringify({ type: "hello-device", v: 1, deviceId }));
+    } else {
+      proving = "";
+      ws.send(JSON.stringify({ type: "register-device", v: 1, publicKey: toBase64Url(raw), name }));
+    }
+    flush();
+    timer = setInterval(() => {
+      getIdToken(true).then(
+        (fresh) => {
+          if (!closed && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "token", v: 1, idToken: fresh }));
+        },
+        () => undefined, // the relay closes the socket once the last token expires; the app reconnects
+      );
+    }, TOKEN_EVERY_MS);
+  };
+
+  ws.onclose = (ev: CloseEvent) => finish(ev.code, ev.reason);
+  ws.onerror = () => undefined;
+  ws.onmessage = (ev: MessageEvent) => {
+    if (closed || typeof ev.data !== "string") return;
+    const m = parse(ev.data);
+    if (m) void handle(m);
+  };
+
+  /** The device is proved: device-scoped messages go, and Pilot pipes get its device frame. */
+  function provedAs(id: string) {
+    proved = true;
+    deviceId = id;
+    setDeviceFrameSource(async () => deviceFrame(id, await pub, await getIdToken(false)));
+    flush();
+    emit("device", { deviceId: id });
+  }
+
+  async function handle(m: Record<string, unknown>) {
+    switch (m.type) {
+      case "device-challenge":
+        return challenge(m);
+      case "device":
+        if (isId(m.deviceId) && proving === "") {
+          proving = null;
+          storeDeviceId(m.deviceId);
+          provedAs(m.deviceId);
+        }
+        return;
+      case "pcs":
+        if (Array.isArray(m.list)) {
+          const list = m.list.filter((e): e is PcEntry => typeof e === "object" && e !== null && isId(e.pcId)
+            && isText(e.name) && typeof e.online === "boolean" && typeof e.approved === "boolean")
+            .map((e) => ({ pcId: e.pcId, name: e.name, online: e.online, approved: e.approved }));
+          for (const w of pcsWaiting.splice(0)) w.resolve(list);
+          emit("pcs", list);
+        }
+        return;
+      case "devices":
+        if (Array.isArray(m.list)) {
+          const list = m.list.filter((e): e is DeviceEntry => typeof e === "object" && e !== null && isId(e.deviceId)
+            && isText(e.name) && isText(e.lastSeen))
+            .map((e) => ({ deviceId: e.deviceId, name: e.name, lastSeen: e.lastSeen }));
+          for (const w of devicesWaiting.splice(0)) w.resolve(list);
+          emit("devices", list);
+        }
+        return;
+      case "join-pending":
+        return joinPending(m);
+      case "join-nonce":
+        return joinNonce(m);
+      case "join-refused":
+        if (isId(m.pcId)) {
+          const pcId = m.pcId;
+          for (let i = joins.length - 1; i >= 0; i--) if (joins[i].pcId === pcId && joins[i].requestId) joins.splice(i, 1);
+          emit("joinRefused", { pcId });
+        }
+        return;
+      case "join-request":
+        return joinRequest(m);
+      case "join-reveal":
+        return joinReveal(m);
+      case "pairing":
+        return pairing(m);
+      case "error":
+        return error(m);
+    }
+  }
+
+  async function challenge(m: Record<string, unknown>) {
+    if (proving === null || !isBase64UrlBytes(m.ePub, 32) || !isBase64UrlBytes(m.nonce, 32)) return;
+    const id = proving;
+    try {
+      const pair = await keys;
+      const mac = await deviceProof(pair.privateKey, await pub, fromBase64Url(m.ePub), fromBase64Url(m.nonce), id);
+      if (closed) return;
+      ws.send(JSON.stringify({ type: "device-proof", v: 1, deviceId: id, mac: toBase64Url(mac) }));
+    } catch {
+      emit("error", { of: "device-proof", reason: "failed" });
+      return;
+    }
+    // The relay handles this socket's messages in order: what follows the proof sees the device. A new device's id
+    // comes in `device`; a hello's is the one it named.
+    if (id !== "") {
+      proving = null;
+      provedAs(id);
+    }
+  }
+
+  function joinPending(m: Record<string, unknown>) {
+    if (!isId(m.requestId) || !isId(m.pcId)) return;
+    const j = joins.find((x) => x.requestId === null && x.pcId === m.pcId);
+    if (!j) return;
+    j.requestId = m.requestId;
+    j.resolve(m.requestId);
+    emit("joinPending", { requestId: m.requestId, pcId: m.pcId });
+  }
+
+  async function joinNonce(m: Record<string, unknown>) {
+    if (!isId(m.requestId) || !isBase64UrlBytes(m.nonce, 32)) return;
+    const j = joins.find((x) => x.requestId === m.requestId);
+    // One nonce per request: a second one (a replay, or a relay trying another) is ignored.
+    if (!j || j.nonceTaken) return;
+    j.nonceTaken = true;
+    const nonce = fromBase64Url(m.nonce);
+    write("join-reveal", { requestId: j.requestId, salt: toBase64Url(j.salt) });
+    const code = await checkCode(await pub, j.salt, nonce);
+    emit("checkCode", { requestId: j.requestId!, pcId: j.pcId, code, role: "joiner" });
+  }
+
+  function joinRequest(m: Record<string, unknown>) {
+    if (!isId(m.requestId) || !isId(m.pcId) || !isId(m.deviceId) || !isText(m.deviceName)
+      || !isBase64UrlBytes(m.publicKey, 32) || !isBase64UrlBytes(m.commit, 32)) {
+      return;
+    }
+    if (requests.has(m.requestId)) return;
+    requests.set(m.requestId, {
+      requestId: m.requestId, pcId: m.pcId, deviceId: m.deviceId, publicKey: fromBase64Url(m.publicKey),
+      commit: fromBase64Url(m.commit), nonce: null, verified: false,
+    });
+    emit("joinRequest", { requestId: m.requestId, pcId: m.pcId, deviceId: m.deviceId, deviceName: m.deviceName });
+  }
+
+  async function joinReveal(m: Record<string, unknown>) {
+    if (!isId(m.requestId) || !isBase64UrlBytes(m.salt, 32)) return;
+    const r = requests.get(m.requestId);
+    if (!r || !r.nonce || r.verified) return;
+    const salt = fromBase64Url(m.salt);
+    // The commit first: a salt that does not match it is a swapped key, refused before any code is shown.
+    if (!sameBytes(await commit(r.publicKey, salt), r.commit)) {
+      requests.delete(r.requestId);
+      write("refuse", { requestId: r.requestId });
+      emit("revealMismatch", { requestId: r.requestId });
+      return;
+    }
+    r.verified = true;
+    const code = await checkCode(r.publicKey, salt, r.nonce);
+    emit("checkCode", { requestId: r.requestId, pcId: r.pcId, code, role: "approver" });
+  }
+
+  async function pairing(m: Record<string, unknown>) {
+    if (!isId(m.pcId) || !isText(m.sealed) || !isBase64UrlBytes(m.stamp, 16)) return;
+    const pcId = m.pcId;
+    const stamp = m.stamp;
+    let endpoint: Endpoint;
+    try {
+      const pair = await keys;
+      const opened = await openSealed(pair.privateKey, await pub, fromBase64Url(m.sealed));
+      if (opened.pcId !== pcId) throw new Error("pairing for another PC");
+      endpoint = {
+        host: relayHost, port: relayPort, token: opened.t, secure, relay: { pcId: opened.pcId, key: opened.k },
+      };
+      if (!validEndpoint(endpoint)) throw new Error("not a usable pairing");
+    } catch {
+      emit("error", { of: "pairing", reason: "tampered" });
+      return;
+    }
+    // Saved exactly as a QR scan saves it (App.connect), so Pilot itself needs no change.
+    upsertConnection(endpoint);
+    rememberAccountPc(pcId);
+    write("pairing-ack", { pcId, stamp });
+    emit("pairing", { pcId, endpoint });
+  }
+
+  function error(m: Record<string, unknown>) {
+    if (!isText(m.of) || !isText(m.reason)) return;
+    const e: AccountError = { of: m.of, reason: m.reason };
+    if (isId(m.requestId)) e.requestId = m.requestId;
+    switch (e.of) {
+      case "pcs":
+        for (const w of pcsWaiting.splice(0)) w.reject(new Error(e.reason));
+        break;
+      case "devices":
+        for (const w of devicesWaiting.splice(0)) w.reject(new Error(e.reason));
+        break;
+      case "join": {
+        const i = joins.findIndex((x) => x.requestId === null);
+        if (i >= 0) joins.splice(i, 1)[0].reject(new Error(e.reason));
+        break;
+      }
+      case "join-reveal": {
+        const i = joins.findIndex((x) => x.requestId === e.requestId);
+        if (i >= 0) joins.splice(i, 1);
+        break;
+      }
+      case "join-open":
+        if (e.reason === "taken" && e.requestId) {
+          requests.delete(e.requestId);
+          emit("joinTaken", { requestId: e.requestId });
+          return;
+        }
+        if (e.requestId && e.reason !== "busy") requests.delete(e.requestId);
+        break;
+      case "hello-device":
+        if (e.reason === "unknown-device") {
+          proving = null;
+          proved = false;
+          deviceId = null;
+          storeDeviceId(null);
+          setDeviceFrameSource(null);
+          emit("deviceRemoved", {});
+        }
+        break;
+    }
+    emit("error", e);
+  }
+
+  function approverRequest(requestId: string): Request {
+    const r = requests.get(requestId);
+    if (!r) throw new Error("no such join request");
+    // A device never approves its own join (the relay refuses it too).
+    if (deviceId && r.deviceId === deviceId) throw new Error("this phone's own join request");
+    return r;
+  }
+
+  function sendOpen(r: Request) {
+    r.nonce = crypto.getRandomValues(new Uint8Array(32));
+    write("join-open", { requestId: r.requestId, nonce: toBase64Url(r.nonce) });
+  }
+
+  return {
+    get deviceId() {
+      return deviceId;
+    },
+    pcs() {
+      return new Promise<PcEntry[]>((resolve, reject) => {
+        if (closed) return reject(new Error("account socket closed"));
+        pcsWaiting.push({ resolve, reject });
+        write("pcs");
+      });
+    },
+    async join(pcId: string) {
+      if (closed) throw new Error("account socket closed");
+      if (!ID.test(pcId)) throw new TypeError("not a PC id");
+      const salt = crypto.getRandomValues(new Uint8Array(32));
+      const c = await commit(await pub, salt);
+      return new Promise<string>((resolve, reject) => {
+        if (closed) return reject(new Error("account socket closed"));
+        joins.push({ pcId, salt, requestId: null, nonceTaken: false, resolve, reject });
+        write("join", { pcId, commit: toBase64Url(c) });
+      });
+    },
+    async open(requestId: string) {
+      const r = approverRequest(requestId);
+      if (r.nonce) return;
+      sendOpen(r);
+    },
+    async approve(requestId: string) {
+      const r = approverRequest(requestId);
+      if (!r.nonce || !r.verified) throw new Error("not revealed and checked yet");
+      // An approved phone can approve only because it holds the PC's pairing.
+      const saved = loadConnections().find((c) => c.endpoint.relay?.pcId === r.pcId)?.endpoint;
+      if (!saved?.relay) throw new Error("this phone has no pairing for that PC");
+      const plaintext = new TextEncoder().encode(JSON.stringify({ pcId: r.pcId, t: saved.token, k: saved.relay.key }));
+      const sealed = await seal(r.publicKey, plaintext);
+      if (!requests.has(requestId)) throw new Error("the request went meanwhile");
+      requests.delete(requestId);
+      write("approve", { requestId, sealed: toBase64Url(sealed) });
+    },
+    async refuse(requestId: string) {
+      const r = approverRequest(requestId);
+      if (!r.nonce) sendOpen(r);
+      requests.delete(requestId);
+      write("refuse", { requestId });
+    },
+    devices() {
+      return new Promise<DeviceEntry[]>((resolve, reject) => {
+        if (closed) return reject(new Error("account socket closed"));
+        devicesWaiting.push({ resolve, reject });
+        write("devices");
+      });
+    },
+    removeDevice(id: string) {
+      if (!ID.test(id)) throw new TypeError("not a device id");
+      write("remove-device", { deviceId: id });
+    },
+    deleteAccount() {
+      write("delete-account");
+    },
+    on(event, fn) {
+      let set = listeners.get(event);
+      if (!set) listeners.set(event, (set = new Set()));
+      set.add(fn as Listener<never>);
+      return () => set.delete(fn as Listener<never>);
+    },
+    close() {
+      if (closed) return;
+      ws.close(1000);
+      finish(1000, "");
+    },
+  };
+}

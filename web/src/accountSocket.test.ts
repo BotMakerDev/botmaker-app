@@ -1,0 +1,453 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { ACCOUNT_PCS_KEY, DEVICE_ID_KEY, connectAccount, deviceFrame, type AccountSocket } from "./accountSocket";
+import { loadConnections, parseUrl, upsertConnection } from "./config";
+import { deviceFrameSource, setDeviceFrameSource } from "./relaySocket";
+import {
+  checkCode, commit, deviceKeys, fromBase64Url, importKeyPair, memoryKeyStore, openSealed, publicRaw, seal,
+  toBase64Url,
+} from "./seal";
+import { FakeSocket } from "./testSocket";
+
+/**
+ * The phone's account socket against a hand-driven relay end: the test reads what the phone sent and answers with
+ * the relay's own messages (botmaker-relay AccountHub / RelayMessage), field for field.
+ */
+
+const P = JSON.parse(readFileSync(join(process.cwd(), "src", "device-proof-golden.json"), "utf8")) as {
+  devicePriv: string;
+  devicePub: string;
+  ePub: string;
+  nonce: string;
+  proofs: { name: string; deviceId: string; mac: string }[];
+};
+const HELLO_ID = P.proofs.find((p) => p.name === "hello-device")!.deviceId;
+
+const PC_ID = "mfrggzdfmztwq2lknnwg23tpob";
+const REQ = "abcdefghijklmnopqrstuvwxyz";
+const OTHER_DEVICE = "zyxwvutsrqponmlkjihgfedcba";
+const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+const STAMP = "AAECAwQFBgcICQoLDA0ODw"; // 16 bytes
+const enc = new TextEncoder();
+
+function goldenKeys() {
+  return importKeyPair(fromBase64Url(P.devicePriv), fromBase64Url(P.devicePub));
+}
+
+/** Waits for `cond`, letting Web Crypto's promises run (real setTimeout). */
+async function until(cond: () => boolean, what = "condition") {
+  for (let i = 0; i < 500; i++) {
+    if (cond()) return;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+
+async function settle() {
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 0));
+}
+
+function sent(ws: FakeSocket): Record<string, unknown>[] {
+  return ws.sent.map((s) => JSON.parse(s) as Record<string, unknown>);
+}
+
+function sentOf(ws: FakeSocket, type: string) {
+  return sent(ws).filter((m) => m.type === type);
+}
+
+function relay(ws: FakeSocket, msg: Record<string, unknown>) {
+  ws.deliver(JSON.stringify({ ...msg, v: 1 }));
+}
+
+/** A connected account socket: auth sent, device proved (hello-device with the golden id, unless `register`). */
+async function connected(opts: { keys?: CryptoKeyPair; register?: boolean; tokens?: string[] } = {}) {
+  if (!opts.register) localStorage.setItem(DEVICE_ID_KEY, HELLO_ID);
+  const keys = opts.keys ?? (await goldenKeys());
+  const tokens = [...(opts.tokens ?? ["id-token-1", "id-token-2", "id-token-3"])];
+  const getIdToken = vi.fn(async () => tokens.shift() ?? "id-token-n");
+  const account = connectAccount(getIdToken, { keys, deviceName: "Test phone" });
+  const ws = FakeSocket.instances[FakeSocket.instances.length - 1];
+  ws.open();
+  await until(() => ws.sent.length >= 2, "auth and the device hello");
+  relay(ws, { type: "device-challenge", ePub: P.ePub, nonce: P.nonce });
+  await until(() => sentOf(ws, "device-proof").length === 1, "the proof");
+  if (opts.register) relay(ws, { type: "device", deviceId: HELLO_ID });
+  await settle();
+  return { account, ws, keys, getIdToken };
+}
+
+beforeEach(() => {
+  FakeSocket.instances = [];
+  vi.stubGlobal("WebSocket", FakeSocket);
+  localStorage.clear();
+  setDeviceFrameSource(null);
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe("the socket", () => {
+  test("dials the relay's account path", () => {
+    connectAccount(async () => "t", { keys: deviceKeys(memoryKeyStore()) });
+    expect(FakeSocket.instances[0].url).toBe("wss://pilot.botmakerhub.com/relay/account");
+  });
+
+  test("sendsAuthFirstThenTokenEvery50Min", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    const keys = await deviceKeys(memoryKeyStore());
+    const tokens = ["first", "second", "third"];
+    const getIdToken = vi.fn(async (_force: boolean) => tokens.shift()!);
+    const account = connectAccount(getIdToken, { keys, deviceName: "Test phone" });
+    account.pcs().catch(() => undefined); // asked before the socket is open: waits behind auth
+    const ws = FakeSocket.instances[0];
+    expect(ws.sent).toHaveLength(0);
+    ws.open();
+    await until(() => ws.sent.length >= 3, "auth, register and pcs");
+    const out = sent(ws);
+    expect(out[0]).toEqual({ type: "auth", v: 1, idToken: "first" });
+    expect(out[1]).toEqual({ type: "register-device", v: 1, publicKey: toBase64Url(await publicRaw(keys)),
+      name: "Test phone" });
+    expect(out[2]).toEqual({ type: "pcs", v: 1 });
+    expect(getIdToken).toHaveBeenCalledTimes(1);
+
+    await vi.advanceTimersByTimeAsync(49 * 60_000);
+    await settle();
+    expect(sentOf(ws, "token")).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(60_000);
+    await until(() => sentOf(ws, "token").length === 1, "the first fresh token");
+    expect(sentOf(ws, "token")[0]).toEqual({ type: "token", v: 1, idToken: "second" });
+    expect(getIdToken).toHaveBeenLastCalledWith(true);
+    await vi.advanceTimersByTimeAsync(50 * 60_000);
+    await until(() => sentOf(ws, "token").length === 2, "the second fresh token");
+    expect(sentOf(ws, "token")[1].idToken).toBe("third");
+
+    account.close();
+    await vi.advanceTimersByTimeAsync(50 * 60_000);
+    await settle();
+    expect(sentOf(ws, "token")).toHaveLength(2);
+  });
+});
+
+describe("device proof", () => {
+  test("hello-device with the stored id, and the proof the relay checks (golden)", async () => {
+    const { ws } = await connected();
+    expect(sentOf(ws, "hello-device")).toEqual([{ type: "hello-device", v: 1, deviceId: HELLO_ID }]);
+    const golden = P.proofs.find((p) => p.name === "hello-device")!;
+    expect(sentOf(ws, "device-proof")).toEqual([{ type: "device-proof", v: 1, deviceId: HELLO_ID, mac: golden.mac }]);
+  });
+
+  test("register-device proves with the empty id, then keeps the id the relay gave", async () => {
+    const { account, ws } = await connected({ register: true });
+    const golden = P.proofs.find((p) => p.name === "register-device")!;
+    expect(sentOf(ws, "device-proof")).toEqual([{ type: "device-proof", v: 1, deviceId: "", mac: golden.mac }]);
+    expect(localStorage.getItem(DEVICE_ID_KEY)).toBe(HELLO_ID);
+    expect(account.deviceId).toBe(HELLO_ID);
+  });
+
+  test("an unknown device forgets its id and says so", async () => {
+    localStorage.setItem(DEVICE_ID_KEY, HELLO_ID);
+    const account = connectAccount(async () => "t", { keys: await goldenKeys() });
+    const removed = vi.fn();
+    account.on("deviceRemoved", removed);
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    await until(() => ws.sent.length >= 2);
+    relay(ws, { type: "error", of: "hello-device", reason: "unknown-device" });
+    expect(removed).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
+  });
+
+  test("a proved device gives the Pilot pipe its device frame", async () => {
+    const { keys, getIdToken } = await connected();
+    const source = deviceFrameSource();
+    expect(source).not.toBeNull();
+    getIdToken.mockResolvedValueOnce("pipe-token");
+    expect(JSON.parse((await source!())!)).toEqual({
+      type: "device", deviceId: HELLO_ID, publicKey: toBase64Url(await publicRaw(keys)), idToken: "pipe-token",
+    });
+  });
+
+  test("device messages wait for the proof", async () => {
+    localStorage.setItem(DEVICE_ID_KEY, HELLO_ID);
+    const account = connectAccount(async () => "t", { keys: await goldenKeys() });
+    void account.join(PC_ID).catch(() => undefined);
+    const ws = FakeSocket.instances[0];
+    ws.open();
+    await until(() => ws.sent.length >= 2);
+    await settle();
+    expect(sentOf(ws, "join")).toHaveLength(0);
+    relay(ws, { type: "device-challenge", ePub: P.ePub, nonce: P.nonce });
+    await until(() => sentOf(ws, "join").length === 1);
+    const types = sent(ws).map((m) => m.type);
+    expect(types.indexOf("device-proof")).toBeLessThan(types.indexOf("join"));
+  });
+});
+
+test("deviceFrame: the pipe's text frame PhoneBridge reads", () => {
+  const pub = Uint8Array.from({ length: 32 }, (_, i) => i);
+  expect(JSON.parse(deviceFrame(HELLO_ID, pub, "tok"))).toEqual({
+    type: "device", deviceId: HELLO_ID, publicKey: KEY, idToken: "tok",
+  });
+});
+
+describe("joining (the joiner)", () => {
+  test("join commits to a fresh salt, then reveals it after the nonce and shows the code", async () => {
+    const { account, ws, keys } = await connected();
+    const codes: { requestId: string; code: string; role: string }[] = [];
+    account.on("checkCode", (c) => codes.push(c));
+    const pending = account.join(PC_ID);
+    await until(() => sentOf(ws, "join").length === 1);
+    const j = sentOf(ws, "join")[0];
+    expect(j.pcId).toBe(PC_ID);
+    relay(ws, { type: "join-pending", requestId: REQ, pcId: PC_ID });
+    expect(await pending).toBe(REQ);
+    const nonce = crypto.getRandomValues(new Uint8Array(32));
+    relay(ws, { type: "join-nonce", requestId: REQ, nonce: toBase64Url(nonce) });
+    await until(() => codes.length === 1);
+    const reveal = sentOf(ws, "join-reveal");
+    expect(reveal).toHaveLength(1);
+    expect(reveal[0].requestId).toBe(REQ);
+    const salt = fromBase64Url(reveal[0].salt as string);
+    expect(salt.length).toBe(32);
+    const pub = await publicRaw(keys);
+    expect(j.commit).toBe(toBase64Url(await commit(pub, salt)));
+    expect(codes[0]).toEqual({ requestId: REQ, pcId: PC_ID, code: await checkCode(pub, salt, nonce), role: "joiner" });
+  });
+
+  test("two joins use two salts", async () => {
+    const { account, ws } = await connected();
+    void account.join(PC_ID);
+    void account.join(PC_ID);
+    await until(() => sentOf(ws, "join").length === 2);
+    const [a, b] = sentOf(ws, "join");
+    expect(a.commit).not.toBe(b.commit);
+  });
+
+  test("secondNonceIgnored", async () => {
+    const { account, ws } = await connected();
+    const codes: string[] = [];
+    account.on("checkCode", (c) => codes.push(c.code));
+    void account.join(PC_ID);
+    await until(() => sentOf(ws, "join").length === 1);
+    relay(ws, { type: "join-pending", requestId: REQ, pcId: PC_ID });
+    const first = crypto.getRandomValues(new Uint8Array(32));
+    const second = crypto.getRandomValues(new Uint8Array(32));
+    relay(ws, { type: "join-nonce", requestId: REQ, nonce: toBase64Url(first) });
+    relay(ws, { type: "join-nonce", requestId: REQ, nonce: toBase64Url(second) });
+    await until(() => codes.length >= 1);
+    await settle();
+    expect(sentOf(ws, "join-reveal")).toHaveLength(1);
+    expect(codes).toHaveLength(1);
+    const salt = fromBase64Url(sentOf(ws, "join-reveal")[0].salt as string);
+    expect(codes[0]).toBe(await checkCode(await publicRaw(await goldenKeys()), salt, first));
+  });
+
+  test("a nonce for a request this phone did not make is ignored", async () => {
+    const { ws } = await connected();
+    relay(ws, { type: "join-nonce", requestId: REQ, nonce: toBase64Url(new Uint8Array(32)) });
+    await settle();
+    expect(sentOf(ws, "join-reveal")).toHaveLength(0);
+  });
+
+  test("a refused join is said, and a join error rejects its promise", async () => {
+    const { account, ws } = await connected();
+    const refused = vi.fn();
+    account.on("joinRefused", refused);
+    const p = account.join(PC_ID);
+    await until(() => sentOf(ws, "join").length === 1);
+    relay(ws, { type: "error", of: "join", reason: "refused" });
+    await expect(p).rejects.toThrow("refused");
+    relay(ws, { type: "join-refused", pcId: PC_ID });
+    expect(refused).toHaveBeenCalledWith({ pcId: PC_ID });
+  });
+});
+
+describe("approving (an approved phone)", () => {
+  /** A joiner's key and salt, and the join-request the relay sends approvers. */
+  async function request(account: AccountSocket, ws: FakeSocket, opts: { deviceId?: string } = {}) {
+    const joiner = await deviceKeys(memoryKeyStore());
+    const joinerPub = await publicRaw(joiner);
+    const salt = crypto.getRandomValues(new Uint8Array(32));
+    const got = vi.fn();
+    account.on("joinRequest", got);
+    relay(ws, {
+      type: "join-request", requestId: REQ, pcId: PC_ID, deviceId: opts.deviceId ?? OTHER_DEVICE,
+      deviceName: "New phone", publicKey: toBase64Url(joinerPub), commit: toBase64Url(await commit(joinerPub, salt)),
+    });
+    expect(got).toHaveBeenCalledWith({ requestId: REQ, pcId: PC_ID, deviceId: opts.deviceId ?? OTHER_DEVICE,
+      deviceName: "New phone" });
+    return { joiner, joinerPub, salt };
+  }
+
+  test("open sends a fresh nonce; a matching reveal shows the code; approve seals the saved pairing", async () => {
+    const { account, ws } = await connected();
+    const ep = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=the-token&k=${KEY}`)!;
+    upsertConnection(ep);
+    const { joiner, joinerPub, salt } = await request(account, ws);
+    const codes: { code: string; role: string }[] = [];
+    account.on("checkCode", (c) => codes.push(c));
+    await account.open(REQ);
+    const opens = sentOf(ws, "join-open");
+    expect(opens).toHaveLength(1);
+    expect(opens[0].requestId).toBe(REQ);
+    const nonce = fromBase64Url(opens[0].nonce as string);
+    expect(nonce.length).toBe(32);
+    await expect(account.approve(REQ)).rejects.toThrow(); // not before the reveal
+    relay(ws, { type: "join-reveal", requestId: REQ, salt: toBase64Url(salt) });
+    await until(() => codes.length === 1);
+    expect(codes[0]).toMatchObject({ code: await checkCode(joinerPub, salt, nonce), role: "approver" });
+    await account.approve(REQ);
+    const approves = sentOf(ws, "approve");
+    expect(approves).toHaveLength(1);
+    expect(approves[0].requestId).toBe(REQ);
+    const opened = await openSealed(joiner.privateKey, joinerPub, fromBase64Url(approves[0].sealed as string));
+    expect(opened).toEqual({ pcId: PC_ID, t: "the-token", k: KEY });
+  });
+
+  test("revealMismatchRefused", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws);
+    const codes = vi.fn();
+    const mismatch = vi.fn();
+    account.on("checkCode", codes);
+    account.on("revealMismatch", mismatch);
+    await account.open(REQ);
+    relay(ws, { type: "join-reveal", requestId: REQ, salt: toBase64Url(new Uint8Array(32).fill(9)) });
+    await until(() => sentOf(ws, "refuse").length === 1);
+    expect(sentOf(ws, "refuse")[0]).toEqual({ type: "refuse", v: 1, requestId: REQ });
+    expect(mismatch).toHaveBeenCalledWith({ requestId: REQ });
+    expect(codes).not.toHaveBeenCalled();
+    await expect(account.approve(REQ)).rejects.toThrow();
+    expect(sentOf(ws, "approve")).toHaveLength(0);
+  });
+
+  test("refuse opens first when it was not opened", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws);
+    await account.refuse(REQ);
+    const types = sent(ws).map((m) => m.type);
+    expect(types.indexOf("join-open")).toBeGreaterThan(-1);
+    expect(types.indexOf("join-open")).toBeLessThan(types.indexOf("refuse"));
+  });
+
+  test("taken: another approver won; the request is dropped", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws);
+    const taken = vi.fn();
+    account.on("joinTaken", taken);
+    await account.open(REQ);
+    relay(ws, { type: "error", of: "join-open", reason: "taken", requestId: REQ });
+    expect(taken).toHaveBeenCalledWith({ requestId: REQ });
+    await expect(account.approve(REQ)).rejects.toThrow();
+    await expect(account.open(REQ)).rejects.toThrow();
+  });
+
+  test("errors carry the request they name", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws);
+    const errors: unknown[] = [];
+    account.on("error", (e) => errors.push(e));
+    relay(ws, { type: "error", of: "approve", reason: "rekey-due", requestId: REQ });
+    expect(errors).toEqual([{ of: "approve", reason: "rekey-due", requestId: REQ }]);
+  });
+
+  test("a device never approves its own join", async () => {
+    const { account, ws } = await connected();
+    await request(account, ws, { deviceId: HELLO_ID });
+    await expect(account.open(REQ)).rejects.toThrow();
+    await expect(account.refuse(REQ)).rejects.toThrow();
+    expect(sentOf(ws, "join-open")).toHaveLength(0);
+  });
+
+  test("approve needs this PC's pairing on the phone", async () => {
+    const { account, ws } = await connected();
+    const { salt } = await request(account, ws);
+    await account.open(REQ);
+    relay(ws, { type: "join-reveal", requestId: REQ, salt: toBase64Url(salt) });
+    await settle();
+    await expect(account.approve(REQ)).rejects.toThrow();
+    expect(sentOf(ws, "approve")).toHaveLength(0);
+  });
+});
+
+describe("pairings", () => {
+  test("pairingSavedLikeQr", async () => {
+    const { account, ws, keys } = await connected();
+    const got = vi.fn();
+    account.on("pairing", got);
+    const pub = await publicRaw(keys);
+    const blob = await seal(pub, enc.encode(JSON.stringify({ pcId: PC_ID, t: "joined-token", k: KEY })));
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: toBase64Url(blob), stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    expect(sentOf(ws, "pairing-ack")[0]).toEqual({ type: "pairing-ack", v: 1, pcId: PC_ID, stamp: STAMP });
+    // What a scan of the same pairing's QR link saves (App.connect: upsertConnection(parseUrl(link))).
+    const qr = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=joined-token&k=${KEY}`)!;
+    const saved = loadConnections();
+    expect(saved).toHaveLength(1);
+    expect(saved[0].endpoint).toEqual(qr);
+    expect(got).toHaveBeenCalledWith({ pcId: PC_ID, endpoint: qr });
+    expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([PC_ID]);
+  });
+
+  test("a tampered pairing is not saved and not acked", async () => {
+    const { account, ws, keys } = await connected();
+    const errors: unknown[] = [];
+    account.on("error", (e) => errors.push(e));
+    const blob = await seal(await publicRaw(keys), enc.encode(JSON.stringify({ pcId: PC_ID, t: "x", k: KEY })));
+    blob[40] ^= 1;
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: toBase64Url(blob), stamp: STAMP });
+    await until(() => errors.length === 1);
+    expect(errors[0]).toEqual({ of: "pairing", reason: "tampered" });
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()).toHaveLength(0);
+  });
+
+  test("a pairing for another PC than it names is refused", async () => {
+    const { account, ws, keys } = await connected();
+    const errors: unknown[] = [];
+    account.on("error", (e) => errors.push(e));
+    const blob = await seal(await publicRaw(keys),
+      enc.encode(JSON.stringify({ pcId: "aaaaaaaaaaaaaaaaaaaaaaaaaa", t: "x", k: KEY })));
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: toBase64Url(blob), stamp: STAMP });
+    await until(() => errors.length === 1);
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()).toHaveLength(0);
+  });
+});
+
+describe("lists and account", () => {
+  test("pcs and devices resolve with the relay's lists", async () => {
+    const { account, ws } = await connected();
+    const pcs = account.pcs();
+    await until(() => sentOf(ws, "pcs").length === 1);
+    relay(ws, { type: "pcs", list: [{ pcId: PC_ID, name: "Desk", online: true, approved: false }] });
+    expect(await pcs).toEqual([{ pcId: PC_ID, name: "Desk", online: true, approved: false }]);
+    const devices = account.devices();
+    await until(() => sentOf(ws, "devices").length === 1);
+    relay(ws, { type: "devices", list: [{ deviceId: HELLO_ID, name: "Test phone", lastSeen: "2026-12-20T00:00:00Z" }] });
+    expect(await devices).toEqual([{ deviceId: HELLO_ID, name: "Test phone", lastSeen: "2026-12-20T00:00:00Z" }]);
+  });
+
+  test("removeDevice and deleteAccount send their messages", async () => {
+    const { account, ws } = await connected();
+    account.removeDevice(OTHER_DEVICE);
+    account.deleteAccount();
+    await until(() => sentOf(ws, "delete-account").length === 1);
+    expect(sentOf(ws, "remove-device")).toEqual([{ type: "remove-device", v: 1, deviceId: OTHER_DEVICE }]);
+    expect(sentOf(ws, "delete-account")).toEqual([{ type: "delete-account", v: 1 }]);
+  });
+
+  test("a close rejects what waits, and is said", async () => {
+    const { account, ws } = await connected();
+    const closed = vi.fn();
+    account.on("close", closed);
+    const pcs = account.pcs();
+    ws.close(1008, "Token expired");
+    await expect(pcs).rejects.toThrow();
+    expect(closed).toHaveBeenCalledWith({ code: 1008, reason: "Token expired" });
+  });
+});

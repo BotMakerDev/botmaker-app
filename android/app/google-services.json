@@ -12,7 +12,20 @@
           "package_name": "dev.liqiye.botpilot"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "728270554919-1mrja9fjucvlc6qg97nvf758ouo6olc6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "dev.liqiye.botpilot",
+            "certificate_hash": "12b7246ee1d505f537dd5be1fcdb82dfac78c8ba"
+          }
+        },
+        {
+          "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyAN6Nk5fNxMzKs2egZEnGfZfWNS7PIUTEM"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

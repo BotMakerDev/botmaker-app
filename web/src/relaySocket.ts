@@ -9,7 +9,8 @@ import type { Endpoint } from "./types";
  * On the wire (botmaker-core's PhoneBridge is the other end):
  *  1. The phone dials `wss://<relay>/relay/phone/<pcId>` and sends `{"type":"hello","v":1,"salt":"<16 bytes>"}`.
  *  2. The PC's hello comes back the same way; both derive the keys (relayCrypto.ts).
- *  3. The phone's first sealed frame is kind 0 `{"token":"<t>"}` (ruling R14). No app frame goes before it.
+ *  3. The phone's first sealed frame is kind 0 `{"token":"<t>"}` (ruling R14). No app frame goes before it. A
+ *     signed-in phone with a device then sends kind 0 `{"type":"device",…}` (setDeviceFrameSource), the bridge's own.
  *  4. The PC opens its local Pilot socket with that token. When the server speaks, the relay sends `paired` and the
  *     server's first message arrives sealed, in either order: whichever comes first opens this socket.
  *  5. From then on a kind-0 frame is a text message, kind 1 a binary one, and kind 2 the PC server's close (R15).
@@ -125,6 +126,25 @@ function fromBase64Url(s: string): Uint8Array {
 
 function toBase64Url(bytes: Uint8Array): string {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * The signed-in phone's `device` text frame (accountSocket.deviceFrame), or null when there is none (signed out, or
+ * no device registered yet). Set by the account socket once its device is proved; null by default.
+ */
+export type DeviceFrameSource = () => Promise<string | null>;
+let deviceFrames: DeviceFrameSource | null = null;
+
+/**
+ * Sets where each relay pipe gets the `device` frame it sends after the token (botmaker-core PhoneBridge reads it:
+ * the PC records this phone's device key, and tells the relay if this account owns the PC). Null stops it.
+ */
+export function setDeviceFrameSource(source: DeviceFrameSource | null): void {
+  deviceFrames = source;
+}
+
+export function deviceFrameSource(): DeviceFrameSource | null {
+  return deviceFrames;
 }
 
 /** The close event this socket raises: what usePilot reads of a WebSocket's. */
@@ -279,6 +299,7 @@ export class RelaySocket {
       this.keys.catch(() => undefined);
       this.tokenSent = true;
       this.enqueue(TEXT, encoder.encode(JSON.stringify({ token: this.token })));
+      this.sendDeviceFrame();
     } else if (msg.type === "paired") {
       // The PC took the token. A paired before the token went out is not believed: no app frame may precede it.
       if (this.tokenSent && !this.relayPaired) {
@@ -294,6 +315,28 @@ export class RelaySocket {
     } else if (msg.type === "busy") {
       this.note = BUSY;
     }
+  }
+
+  /**
+   * After the token, a signed-in phone's `device` frame, sealed as text like any other: the PC's bridge takes it for
+   * itself and never passes it to the server. Nothing when there is no source or it has no frame; a failing source
+   * (no ID token now) costs only the frame. Never logged.
+   */
+  private sendDeviceFrame() {
+    const source = deviceFrames;
+    if (!source) return;
+    let pending: Promise<string | null>;
+    try {
+      pending = source();
+    } catch {
+      return;
+    }
+    pending.then(
+      (frame) => {
+        if (frame && !this.done && this.readyState !== RelaySocket.CLOSING) this.enqueue(TEXT, encoder.encode(frame));
+      },
+      () => undefined,
+    );
   }
 
   /** A sealed frame from the PC: opened in arrival order, one at a time. */
