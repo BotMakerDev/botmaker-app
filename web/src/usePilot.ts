@@ -4,6 +4,7 @@ import type {
   TraceLine, VideoStreamInfo,
 } from "./types";
 import { wsUrl } from "./config";
+import { registerPush } from "./push";
 import { RELAY_NOTES, RelaySocket } from "./relaySocket";
 
 const OVERLAY_TTL_MS = 1200;
@@ -243,6 +244,9 @@ export function usePilot(endpoint: Endpoint | null) {
       ws.binaryType = "arraybuffer";
       socket = ws;
       wsRef.current = ws;
+      // Native app only, and only on a relay socket: the token goes in clear to the relay, never on a direct socket.
+      // The socket holds it until the relay says paired.
+      if (ws instanceof RelaySocket) void registerPush(ws);
 
       ws.onopen = () => {
         setStatus("connected");

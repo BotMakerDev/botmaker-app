@@ -41,6 +41,8 @@
     <!-- Camera is used by the in-app QR scanner (getUserMedia in the WebView) to scan the pairing QR. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <!-- Android 13+: the wake push ("a run is waiting for you") needs the user's yes; push.ts asks once per launch. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The in-app updater (ApkUpdater) hands a downloaded release APK to Android's installer. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 </manifest>

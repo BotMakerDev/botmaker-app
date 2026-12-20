@@ -47,6 +47,8 @@ const REFUSED_REASON = "The PC refused";
 const PROTOCOL_ERROR = 1002;
 const TOO_BIG = 1009;
 const INTERNAL_ERROR = 1011;
+/** The longest FCM token the relay keeps (botmaker-relay Pairings.MAX_PUSH_TOKEN); a longer one is dropped there. */
+const MAX_PUSH_TOKEN = 4096;
 const TOO_MUCH = "Too much waiting to be sent or read.";
 /** The relay socket's readyState values (a WebSocket's), spelled out so no static of the class is needed. */
 const WS_CONNECTING = 0;
@@ -144,6 +146,10 @@ export class RelaySocket {
   /** Set by the PC's hello; every seal and open waits for it. */
   private keys: Promise<RelayCrypto> | null = null;
   private tokenSent = false;
+  /** The relay said `paired`: only then does it accept a push token. A PC frame arriving first does not count. */
+  private relayPaired = false;
+  /** An FCM token waiting for `paired`. */
+  private pushToken: string | null = null;
   /** What the relay said before it closed: `offline` or `busy`. */
   private note: string | null = null;
   /** Bytes the app sent that are not yet on the socket. */
@@ -201,6 +207,25 @@ export class RelaySocket {
   }
 
   /**
+   * Gives the relay this phone's FCM token, to wake it when a run asks a question and no phone is connected. It goes
+   * as the relay's own control text, in clear and outside the encryption (the relay reads it and never forwards it).
+   * The relay takes a token only after its own `paired`, so one given earlier waits for it; a PC frame is no proof.
+   * A token the relay would refuse (empty, over 4096 characters) is not sent. Never logged.
+   */
+  registerPush(token: string): void {
+    if (this.done || token === "" || token.length > MAX_PUSH_TOKEN) return;
+    this.pushToken = token;
+    this.sendPushToken();
+  }
+
+  private sendPushToken() {
+    if (!this.relayPaired || this.pushToken === null || this.done || this.ws.readyState !== WS_OPEN) return;
+    const token = this.pushToken;
+    this.pushToken = null;
+    this.ws.send(writeRelayMessage("register-push", token));
+  }
+
+  /**
    * Closes the link. On an open pipe the PC first gets a kind-2 frame, after whatever is still queued, so it ends its
    * local socket at once; then the relay socket closes. onclose follows the relay socket's close, as a WebSocket's.
    */
@@ -228,7 +253,11 @@ export class RelaySocket {
       this.enqueue(TEXT, encoder.encode(JSON.stringify({ token: this.token })));
     } else if (msg.type === "paired") {
       // The PC took the token. A paired before the token went out is not believed: no app frame may precede it.
-      if (this.tokenSent) this.markOpen();
+      if (this.tokenSent) {
+        this.relayPaired = true;
+        this.markOpen();
+        this.sendPushToken();
+      }
     } else if (msg.type === "offline") {
       this.note = OFFLINE;
     } else if (msg.type === "busy") {

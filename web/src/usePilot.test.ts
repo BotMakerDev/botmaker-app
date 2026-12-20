@@ -3,8 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { FakeSocket } from "./testSocket";
+import { RelaySocket } from "./relaySocket";
 import { PING_TIMEOUT_MS, usePilot } from "./usePilot";
 import type { Endpoint, TelemetryEvent } from "./types";
+
+// The one thing replaced here: the native push registration, whose own tests are in push.test.ts.
+const { registerPush } = vi.hoisted(() => ({ registerPush: vi.fn(async (_socket: unknown) => undefined) }));
+vi.mock("./push", () => ({ registerPush }));
 
 /**
  * The socket the whole app hangs off: the 16-byte frame header, the bitmap lifecycle, and what happens
@@ -102,6 +107,7 @@ const decoder = new FakeDecoder();
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   FakeSocket.instances = [];
+  registerPush.mockClear();
   decoder.pending = [];
   vi.stubGlobal("WebSocket", FakeSocket);
   decoder.install();
@@ -778,6 +784,16 @@ describe("through the relay", () => {
       h.socket().close(1000, "This PC is offline.");
     });
     expect(h.api().closeNote).toBeNull();
+    h.unmount();
+  });
+
+  test("a relay socket is offered to the FCM registration; a direct one never is", () => {
+    const direct = harness();
+    expect(registerPush).not.toHaveBeenCalled();
+    direct.unmount();
+    const h = harness(RELAY);
+    expect(registerPush).toHaveBeenCalledTimes(1);
+    expect(registerPush.mock.calls[0][0]).toBeInstanceOf(RelaySocket);
     h.unmount();
   });
 });

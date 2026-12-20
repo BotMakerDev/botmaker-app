@@ -486,3 +486,56 @@ describe("backpressure", () => {
     expect(closes[0].code).toBe(1009);
   });
 });
+
+describe("registerPush", () => {
+  const FCM = "fcm:token_1-2";
+  const clear = (relay: RelayEnd) => relay.sent.filter((s): s is string => typeof s === "string");
+
+  test("registersAfterPaired: held until the relay says paired, then sent as clear control text", async () => {
+    const { phone, relay } = await paired({ pairedFirst: false });
+    phone.registerPush(FCM);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(clear(relay)).toHaveLength(1); // only the hello
+    relay.text(writeRelayMessage("paired"));
+    await until(() => clear(relay).length === 2, "the register-push text");
+    expect(clear(relay)[1]).toBe(`{"type":"register-push","v":1,"token":"${FCM}"}`);
+    expect(parseRelayMessage(clear(relay)[1])).toEqual({ type: "register-push", token: FCM });
+  });
+
+  test("a socket already paired sends it at once, and never through the encrypted channel", async () => {
+    const { phone, relay, pc } = await paired();
+    const frames = relay.binaries().length;
+    phone.registerPush(FCM);
+    expect(clear(relay)[1]).toBe(`{"type":"register-push","v":1,"token":"${FCM}"}`);
+    await new Promise((r) => setTimeout(r, 5));
+    expect(relay.binaries()).toHaveLength(frames); // no sealed frame carries it
+    expect(await pc.receive()).toEqual([]);
+  });
+
+  test("a PC frame arriving first does not release it: the relay accepts a token only after its own paired", async () => {
+    const { phone, relay, pc, messages } = await paired({ pairedFirst: false });
+    phone.registerPush(FCM);
+    await pc.send(TEXT, enc.encode('{"type":"state"}'));
+    await until(() => messages.length === 1);
+    expect(phone.readyState).toBe(1);
+    expect(clear(relay)).toHaveLength(1);
+    relay.text(writeRelayMessage("paired"));
+    await until(() => clear(relay).length === 2);
+  });
+
+  test("a token over 4096 characters, or empty, is never sent", async () => {
+    const { phone, relay } = await paired();
+    phone.registerPush("x".repeat(4097));
+    phone.registerPush("");
+    expect(clear(relay)).toHaveLength(1);
+    phone.registerPush("x".repeat(4096));
+    expect(clear(relay)).toHaveLength(2);
+  });
+
+  test("nothing is sent on a closed socket", async () => {
+    const { phone, relay } = await paired();
+    relay.drop(1006, "");
+    phone.registerPush(FCM);
+    expect(clear(relay)).toHaveLength(1);
+  });
+});
