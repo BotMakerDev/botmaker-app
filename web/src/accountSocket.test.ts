@@ -720,6 +720,17 @@ describe("pairings", () => {
     expect(loadConnections()[0].endpoint).toEqual(held);
   });
 
+  test("a repeated pairing is acknowledged without requesting another join", async () => {
+    const { account, ws, keys } = await connected();
+    const rejoin = vi.fn();
+    account.on("rejoinNeeded", rejoin);
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=qr-token&k=${KEY}`)!);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "qr-token", k: KEY }),
+      stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    expect(rejoin).not.toHaveBeenCalled();
+  });
+
   test("rekeyOfQrPairingDoesNotMarkAccountPc", async () => {
     const { ws, keys } = await connected();
     upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=qr-token&k=${KEY}`)!);
@@ -731,8 +742,10 @@ describe("pairings", () => {
 
   test("a pcs answer forgets account PCs the account no longer has", async () => {
     const { account, ws } = await connected();
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=removed&k=${KEY}`)!);
     localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID, QR_PC]));
     await ownPcsAre(account, ws, [QR_PC]);
+    expect(loadConnections()).toEqual([]);
     expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([QR_PC]);
   });
 

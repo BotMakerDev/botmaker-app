@@ -1,4 +1,4 @@
-import { loadConnections, upsertConnection, validEndpoint } from "./config";
+import { loadConnections, removeConnection, upsertConnection, validEndpoint } from "./config";
 import { setDeviceFrameSource } from "./relaySocket";
 import {
   checkCode, commit, deviceKeys, deviceProof, fromBase64Url, isBase64UrlBytes, openSealed, publicRaw, rekeyAuthValid,
@@ -116,7 +116,7 @@ export interface AccountSocket {
   refuse(requestId: string): Promise<void>;
   devices(): Promise<DeviceEntry[]>;
   removeDevice(deviceId: string): void;
-  deleteAccount(): void;
+  deleteAccount(freshToken?: string): void;
   on<K extends keyof AccountEvents>(event: K, fn: Listener<AccountEvents[K]>): () => void;
   close(): void;
 }
@@ -183,6 +183,10 @@ function keepAccountPcs(own: Set<string>) {
   const list = accountPcs();
   const kept = list.filter((pcId) => own.has(pcId));
   if (kept.length === list.length) return;
+  for (const { endpoint } of loadConnections()) {
+    const id = endpoint.relay?.pcId;
+    if (id && list.includes(id) && !own.has(id)) removeConnection(endpoint);
+  }
   try {
     if (kept.length) localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify(kept));
     else localStorage.removeItem(ACCOUNT_PCS_KEY);
@@ -599,8 +603,15 @@ export function connectAccount(
       emit("error", { of: "pairing", reason: "tampered" });
       return;
     }
-    const held = loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint.relay?.key;
+    if (closed) return;
+    const previous = loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint;
+    const held = previous?.relay?.key;
+    if (!ownJoin && held === opened.k && previous?.token === opened.t) {
+      write("pairing-ack", { pcId, stamp });
+      return;
+    }
     const proven = held !== undefined && (await rekeyAuthValid(held, opened));
+    if (closed) return;
     // Re-checked after the last await, with no await from here on: the join may have been answered or refused
     // meanwhile (a duplicate pairing then finds it spent).
     const answersJoin = joins.some((j) => j.pcId === pcId && j.requestId !== null && j.codeShown)
@@ -757,7 +768,8 @@ export function connectAccount(
       if (!ID.test(id)) throw new TypeError("not a device id");
       write("remove-device", { deviceId: id });
     },
-    deleteAccount() {
+    deleteAccount(freshToken) {
+      if (freshToken) write("token", { idToken: freshToken });
       write("delete-account");
     },
     on(event, fn) {

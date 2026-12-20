@@ -28,6 +28,7 @@ export const FIREBASE_PROJECT = "botmaker-pilot";
 
 /** The sign-in calls account.ts needs, from the native plugin or the web SDK. */
 export interface AuthBackend {
+  currentUid?(): Promise<string | null>;
   /** Signs in with the provider; the signed-in uid. */
   signIn(provider: Provider): Promise<string>;
   /** Links the provider to the signed-in user, after `cause` (the collision) said it belongs to them; the uid. */
@@ -86,6 +87,9 @@ function uidOf(result: { user: { uid: string } | null }): string {
 /** The native plugin (Android). */
 export function nativeBackend(): AuthBackend {
   return {
+    async currentUid() {
+      return (await FirebaseAuthentication.getCurrentUser()).user?.uid ?? null;
+    },
     async signIn(provider) {
       return uidOf(
         provider === "google"
@@ -136,6 +140,11 @@ export function webBackend(config: WebConfig): AuthBackend {
     return p === "google" ? sdk.GoogleAuthProvider : sdk.GithubAuthProvider;
   };
   return {
+    async currentUid() {
+      const { auth } = await load();
+      await auth.authStateReady();
+      return auth.currentUser?.uid ?? null;
+    },
     async signIn(provider) {
       const { sdk, auth } = await load();
       const P = await providerClass(provider);

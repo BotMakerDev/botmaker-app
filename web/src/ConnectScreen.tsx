@@ -10,6 +10,8 @@ import {
   type SavedConnection,
 } from "./config";
 import { QrScanner } from "./QrScanner";
+import { AccountPanel } from "./AccountPanel";
+import { accountPcs } from "./accountSocket";
 import { useAppUpdate } from "./useAppUpdate";
 import { UpdateLink } from "./UpdateLink";
 import { useBack } from "./useBack";
@@ -34,7 +36,7 @@ export const PRIVACY_BROWSER =
   "The BotPilot app runs its own copy and does not.";
 
 interface Props {
-  onConnect: (ep: Endpoint) => void;
+  onConnect: (ep: Endpoint, scanned?: boolean) => void;
 }
 
 /** Relative "3m ago" / "2d ago" from an epoch millis timestamp. */
@@ -68,7 +70,7 @@ export function ConnectScreen({ onConnect }: Props) {
     if (!out) return;
     if (out.kind === "connect") {
       // A relay link is never copied into the form: its submit would open a direct /ws?token= URL.
-      onConnect(out.ep);
+      onConnect(out.ep, true);
     } else if (out.kind === "invalid") {
       setError("That link isn’t usable: a relay link needs https.");
     } else {
@@ -86,7 +88,7 @@ export function ConnectScreen({ onConnect }: Props) {
     setScanning(false);
     const ep = parseUrl(text);
     if (ep && ep.token && validEndpoint(ep)) {
-      onConnect(ep);
+      onConnect(ep, true);
     } else {
       setError("That QR isn’t a BotPilot link. Scan the LEFT QR in Studio’s Remote Pilot dialog.");
     }
@@ -116,17 +118,20 @@ export function ConnectScreen({ onConnect }: Props) {
     return <QrScanner onResult={onScan} onCancel={() => setScanning(false)} />;
   }
 
+  const accountIds = accountPcs();
+  const manual = recent.filter(c => !c.endpoint.relay || !accountIds.includes(c.endpoint.relay.pcId));
   return (
     <div className="connect">
       <h1>BotPilot</h1>
+      <AccountPanel onConnect={onConnect} changed={() => setRecent(loadConnections())} />
       <p className="muted">
         In BotMaker Studio open <b>Remote Pilot</b>, then scan the QR — nothing to install or register.
       </p>
 
-      {recent.length > 0 && (
+      {manual.length > 0 && (
         <div className="recent">
           <label>Recent connections</label>
-          {recent.map((c) => (
+          {manual.map((c) => (
             <div className="recent-row" key={endpointKey(c.endpoint)}>
               <button className="recent-connect" onClick={() => onConnect(c.endpoint)}>
                 <span className="recent-label">{c.label}</span>
@@ -139,7 +144,7 @@ export function ConnectScreen({ onConnect }: Props) {
               </button>
             </div>
           ))}
-          {recent.some((c) => c.endpoint.relay) && <p className="muted privacy">{FORGET_KEEPS}</p>}
+          {manual.some((c) => c.endpoint.relay) && <p className="muted privacy">{FORGET_KEEPS}</p>}
         </div>
       )}
 

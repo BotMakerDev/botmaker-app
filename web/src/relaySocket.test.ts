@@ -133,8 +133,8 @@ async function until(cond: () => boolean, what = "condition") {
 }
 
 /** A phone socket, its relay end, and the PC behind it, with the hello exchanged and the token frame read. */
-async function paired(opts: { pairedFirst?: boolean } = {}) {
-  const phone = new RelaySocket(ENDPOINT);
+async function paired(opts: { pairedFirst?: boolean; statusOnly?: boolean } = {}) {
+  const phone = new RelaySocket(ENDPOINT, opts.statusOnly);
   phone.binaryType = "arraybuffer";
   const events: string[] = [];
   const messages: unknown[] = [];
@@ -231,6 +231,11 @@ describe("the handshake", () => {
     expect(pc.got).toHaveLength(1);
     expect(pc.got[0].kind).toBe(TEXT);
     expect(JSON.parse(dec.decode(pc.got[0].payload))).toEqual({ token: TOKEN });
+  });
+
+  test("the account home requests status only in the first encrypted frame", async () => {
+    const { pc } = await paired({ statusOnly: true });
+    expect(JSON.parse(dec.decode(pc.got[0].payload))).toEqual({ token: TOKEN, statusOnly: true });
   });
 
   test("a page with no Web Crypto (not a secure context) cannot make one: it throws before dialling", () => {

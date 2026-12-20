@@ -6,6 +6,11 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+- Sign in with Google or GitHub to see your PCs and runs, compare join codes and manage devices.
+  QR pairing still works without an account.
+
 ## [0.8.0] — 2026-11-30
 
 ### Added

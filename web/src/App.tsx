@@ -14,6 +14,7 @@ import { usePilot } from "./usePilot";
 import { retryPushDebts } from "./push";
 import { Renderer } from "./Renderer";
 import { ConnectScreen } from "./ConnectScreen";
+import { accountPcs, ACCOUNT_PCS_KEY } from "./accountSocket";
 import { LogDrawer } from "./LogDrawer";
 import { reachSteps } from "./reach";
 import { useInteract } from "./useInteract";
@@ -126,7 +127,10 @@ export function App() {
     if (status === "connected" && endpoint) touchConnection(endpoint);
   }, [status, endpoint]);
 
-  const connect = (ep: Endpoint) => {
+  const connect = (ep: Endpoint, scanned = false) => {
+    if (scanned && ep.relay) {
+      localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify(accountPcs().filter(id => id !== ep.relay!.pcId)));
+    }
     upsertConnection(ep);
     setEndpoint(ep);
   };

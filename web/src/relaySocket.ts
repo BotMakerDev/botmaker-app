@@ -203,7 +203,7 @@ export class RelaySocket {
   /** onclose was raised: nothing more is heard or said. */
   private done = false;
 
-  constructor(endpoint: Endpoint) {
+  constructor(endpoint: Endpoint, private readonly statusOnly = false) {
     if (!endpoint.relay) throw new TypeError("not a relay endpoint");
     // Web Crypto exists only in a secure context (https, or localhost): a page served over plain http on the LAN
     // cannot encrypt, and retrying would never change that. Thrown here, usePilot reports the address unusable.
@@ -303,7 +303,7 @@ export class RelaySocket {
       // Not awaited by anything else: a failure here fails the token seal below, which ends the socket.
       this.keys.catch(() => undefined);
       this.tokenSent = true;
-      this.enqueue(TEXT, encoder.encode(JSON.stringify({ token: this.token })));
+      this.enqueue(TEXT, encoder.encode(JSON.stringify({ token: this.token, statusOnly: this.statusOnly || undefined })));
       this.sendDeviceFrame();
     } else if (msg.type === "paired") {
       // The PC took the token. A paired before the token went out is not believed: no app frame may precede it.
