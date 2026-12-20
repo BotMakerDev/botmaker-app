@@ -2,6 +2,8 @@ import { useState } from "react";
 import type { Endpoint } from "./types";
 import {
   parseUrl,
+  pastedLink,
+  endpointKey,
   loadConnections,
   removeConnection,
   validEndpoint,
@@ -43,8 +45,15 @@ export function ConnectScreen({ onConnect }: Props) {
   useBack(scanning, () => setScanning(false));
 
   const applyPaste = (text: string) => {
-    const ep = parseUrl(text);
-    if (ep) {
+    const out = pastedLink(text);
+    if (!out) return;
+    if (out.kind === "connect") {
+      // A relay link is never copied into the form: its submit would open a direct /ws?token= URL.
+      onConnect(out.ep);
+    } else if (out.kind === "invalid") {
+      setError("That link isn’t usable: a relay link needs https.");
+    } else {
+      const { ep } = out;
       setHost(ep.host);
       setPort(String(ep.port));
       setToken(ep.token);
@@ -95,7 +104,7 @@ export function ConnectScreen({ onConnect }: Props) {
         <div className="recent">
           <label>Recent connections</label>
           {recent.map((c) => (
-            <div className="recent-row" key={`${c.endpoint.host}:${c.endpoint.port}`}>
+            <div className="recent-row" key={endpointKey(c.endpoint)}>
               <button className="recent-connect" onClick={() => onConnect(c.endpoint)}>
                 <span className="recent-label">{c.label}</span>
                 <span className="recent-meta">

@@ -25,9 +25,13 @@ export function initialEndpoint(): Endpoint | null {
   // Served by the relay at /p/<pcId>: the secrets are in the fragment only, never in the query. Parse them,
   // then take them out of the address bar (and the history entry) whether or not they were usable.
   if (servedByStudio && isRelayPath(loc.pathname)) {
-    const found = loc.hash ? relayEndpoint(new URL(loc.href)) : null;
+    const fresh = loc.hash ? relayEndpoint(new URL(loc.href)) : null;
     if (loc.hash) window.history.replaceState(window.history.state, "", loc.pathname + loc.search);
-    return found ?? loadConnections()[0]?.endpoint ?? null;
+    if (fresh && validEndpoint(fresh)) return fresh;
+    // No usable fragment (a reload): only the saved connection to the PC this page names. The newest one may be
+    // another PC, and opening it from here would show the wrong machine.
+    const pcId = /^\/p\/([^/]*)\/?$/.exec(loc.pathname)?.[1];
+    return loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint ?? null;
   }
   const token = new URLSearchParams(loc.search).get("token");
   if (servedByStudio && token) {
@@ -48,7 +52,7 @@ export function connectionLabel(ep: Endpoint): string {
 }
 
 /** Stable identity of an endpoint (host+port) — a re-pair with a fresh token updates the same entry. */
-function endpointKey(ep: Endpoint): string {
+export function endpointKey(ep: Endpoint): string {
   const base = `${ep.secure ? "wss" : "ws"}://${ep.host}:${ep.port}`;
   // Every PC behind one relay shares its host and port; the pcId is what tells them apart.
   return ep.relay ? `${base}/p/${ep.relay.pcId}` : base;
@@ -67,7 +71,12 @@ export function wsUrl(ep: Endpoint): string {
 
 /** Whether a socket can be opened to this address at all: a bare host name or IP, and a real port. */
 export function validEndpoint(ep: Endpoint): boolean {
-  if (ep.relay && !PC_ID.test(ep.relay.pcId)) return false;
+  if (ep.relay) {
+    if (typeof ep.relay.pcId !== "string" || !PC_ID.test(ep.relay.pcId)) return false;
+    if (typeof ep.relay.key !== "string" || !RELAY_KEY.test(ep.relay.key)) return false;
+    // Plain ws to a relay is for dev hosts on this machine or the LAN; a public host needs TLS.
+    if (!ep.secure && !isLocalHost(ep.host)) return false;
+  }
   if (!/^([^\s/\\?#@:[\]%]+|\[[0-9a-fA-F:.]+\])$/.test(ep.host)) return false;
   if (!Number.isInteger(ep.port) || ep.port < 1 || ep.port > 65535) return false;
   try {
@@ -174,6 +183,32 @@ const PC_ID = /^[a-z2-7]{26}$/;
 /** The relay key: 32 random bytes in base64url, no padding. */
 const RELAY_KEY = /^[A-Za-z0-9_-]{43}$/;
 
+/** localhost, loopback and private (RFC 1918) IPv4 literals, and ::1: the only hosts a relay may be reached on without TLS. */
+function isLocalHost(host: string): boolean {
+  if (host === "localhost" || host === "[::1]") return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if (m.slice(1).some((o) => Number(o) > 255)) return false;
+  return a === 127 || a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168);
+}
+
+/**
+ * What a pasted link should do. A relay link connects at once, like a scanned QR: it is never copied into the
+ * manual form, whose submit builds a direct {@code /ws?token=} URL and would send the token to the relay.
+ */
+export type PastedLink =
+  | { kind: "connect"; ep: Endpoint }
+  | { kind: "fill"; ep: Endpoint }
+  | { kind: "invalid" };
+
+export function pastedLink(text: string): PastedLink | null {
+  const ep = parseUrl(text);
+  if (!ep) return null;
+  if (ep.relay) return validEndpoint(ep) ? { kind: "connect", ep } : { kind: "invalid" };
+  return { kind: "fill", ep };
+}
+
 /** A relay pairing link lives under /p/; anything there is read as one, and is invalid if it is malformed. */
 function isRelayPath(pathname: string): boolean {
   return pathname.startsWith("/p/");
@@ -186,7 +221,8 @@ function isRelayPath(pathname: string): boolean {
 function relayEndpoint(u: URL): Endpoint | null {
   const m = /^\/p\/([^/]*)\/?$/.exec(u.pathname);
   if (!m || !PC_ID.test(m[1])) return null;
-  const frag = new URLSearchParams(u.hash.replace(/^#/, ""));
+  // A literal + is part of the value (URLSearchParams would read it as a space).
+  const frag = new URLSearchParams(u.hash.replace(/^#/, "").replace(/\+/g, "%2B"));
   const token = frag.get("t");
   const key = frag.get("k");
   if (!token || !key || !RELAY_KEY.test(key)) return null;

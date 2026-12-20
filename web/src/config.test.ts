@@ -9,6 +9,8 @@ import {
   upsertConnection,
   validEndpoint,
   wsUrl,
+  endpointKey,
+  pastedLink,
 } from "./config";
 import type { Endpoint } from "./types";
 
@@ -377,10 +379,10 @@ describe("relay pairing links", () => {
       expect(location.href).not.toContain(KEY);
     });
 
-    test("a /p/ page without a usable fragment falls back to a saved connection, never to ?token=", () => {
+    test("a /p/ page without a usable fragment never falls back to ?token= or to an unrelated saved connection", () => {
       upsertConnection(ep("saved", 1));
       history.replaceState({}, "", `/p/${PC_ID}?token=nope`);
-      expect(initialEndpoint()?.host).toBe("saved");
+      expect(initialEndpoint()).toBeNull();
     });
 
     test("a /p/ page with a broken fragment gets it cleared anyway", () => {
@@ -388,5 +390,117 @@ describe("relay pairing links", () => {
       expect(initialEndpoint()).toBeNull();
       expect(location.hash).toBe("");
     });
+  });
+});
+
+describe("relay links: fix round 1", () => {
+  const PC_A = "mfrggzdfmztwq2lknnwg23tpob";
+  const PC_B = "nbswy3dpeb3w64tmmqqhe2lknn";
+  const KEY = "A".repeat(42) + "_";
+  const link = (id: string, base = "https://pilot.botmakerhub.com") => `${base}/p/${id}#t=tok&k=${KEY}`;
+
+  describe("pastedLink", () => {
+    test("a relay link connects straight away and is never copied into the manual form", () => {
+      const out = pastedLink(link(PC_A));
+      expect(out?.kind).toBe("connect");
+      expect(out && "ep" in out ? out.ep.relay : undefined).toEqual({ pcId: PC_A, key: KEY });
+    });
+
+    test("a relay link over plain http to a public host is not usable", () => {
+      expect(pastedLink(link(PC_A, "http://pilot.botmakerhub.com"))).toEqual({ kind: "invalid" });
+    });
+
+    test("a direct link fills the form, as before", () => {
+      const out = pastedLink("http://100.64.0.1:12345/?token=abc");
+      expect(out).toEqual({
+        kind: "fill",
+        ep: { host: "100.64.0.1", port: 12345, token: "abc", secure: false },
+      });
+    });
+
+    test("text that is not a link is nothing", () => {
+      expect(pastedLink("hello")).toBeNull();
+      expect(pastedLink(`https://pilot.botmakerhub.com/p/${PC_A}`)).toBeNull();
+    });
+  });
+
+  test("no endpoint that carries relay ever gets a ?token= URL", () => {
+    const e = { host: "pilot.botmakerhub.com", port: 443, token: "secret", secure: true, relay: { pcId: PC_A, key: KEY } };
+    for (const variant of [e, { ...e, port: 8443 }, { ...e, secure: false, host: "localhost", port: 80 }]) {
+      expect(wsUrl(variant)).not.toMatch(/token|secret|\?/);
+    }
+  });
+
+  describe("initialEndpoint on a /p/ page with no fragment", () => {
+    const saved = (id: string, host = "pilot.botmakerhub.com") => ({
+      host, port: 443, token: "t-" + id, secure: true, relay: { pcId: id, key: KEY },
+    });
+
+    test("returns the saved connection of that pcId, not the newest one", () => {
+      upsertConnection(saved(PC_A));
+      upsertConnection(saved(PC_B)); // newest
+      history.replaceState({}, "", `/p/${PC_A}`);
+      expect(initialEndpoint()?.relay?.pcId).toBe(PC_A);
+      history.replaceState({}, "", `/p/${PC_B}`);
+      expect(initialEndpoint()?.relay?.pcId).toBe(PC_B);
+    });
+
+    test("no saved connection for that pcId means the connect screen, even if others are saved", () => {
+      upsertConnection(saved(PC_B));
+      upsertConnection(ep("lan", 1));
+      history.replaceState({}, "", `/p/${PC_A}`);
+      expect(initialEndpoint()).toBeNull();
+    });
+
+    test("a broken fragment is handled the same way", () => {
+      upsertConnection(saved(PC_B));
+      history.replaceState({}, "", `/p/${PC_A}#t=tok`);
+      expect(initialEndpoint()).toBeNull();
+    });
+  });
+
+  test("a relay link served over plain http from a public host is not trusted", () => {
+    // jsdom serves from http://localhost, a dev host, so only the validity rule is shown here.
+    const e = { host: "pilot.botmakerhub.com", port: 80, token: "t", secure: false, relay: { pcId: PC_A, key: KEY } };
+    expect(validEndpoint(e)).toBe(false);
+  });
+
+  describe("endpointKey", () => {
+    test("two PCs behind one relay have two keys; a direct endpoint keeps its old one", () => {
+      const a = { host: "r", port: 443, token: "t", secure: true, relay: { pcId: PC_A, key: KEY } };
+      const b = { ...a, relay: { pcId: PC_B, key: KEY } };
+      expect(endpointKey(a)).not.toBe(endpointKey(b));
+      expect(endpointKey(ep("192.168.1.9", 8080))).toBe("ws://192.168.1.9:8080");
+    });
+  });
+
+  describe("validEndpoint for relay endpoints", () => {
+    const base = { host: "pilot.botmakerhub.com", port: 443, token: "t", secure: true };
+    test("a good key and pcId pass; a bad key or pcId does not", () => {
+      expect(validEndpoint({ ...base, relay: { pcId: PC_A, key: KEY } })).toBe(true);
+      expect(validEndpoint({ ...base, relay: { pcId: PC_A, key: "short" } })).toBe(false);
+      expect(validEndpoint({ ...base, relay: { pcId: PC_A, key: KEY + "=" } })).toBe(false);
+      expect(validEndpoint({ ...base, relay: { pcId: "../x", key: KEY } })).toBe(false);
+    });
+
+    test("without TLS only a local or private address is valid", () => {
+      const plain = (host: string, port = 8099) => ({ ...base, host, port, secure: false, relay: { pcId: PC_A, key: KEY } });
+      for (const h of ["localhost", "127.0.0.1", "10.0.0.5", "172.16.0.1", "172.31.255.1", "192.168.1.40", "[::1]"]) {
+        expect(validEndpoint(plain(h)), h).toBe(true);
+      }
+      for (const h of ["pilot.botmakerhub.com", "8.8.8.8", "172.32.0.1", "192.169.1.1", "example.com"]) {
+        expect(validEndpoint(plain(h)), h).toBe(false);
+      }
+    });
+
+    test("a direct endpoint without TLS is as valid as before", () => {
+      expect(validEndpoint(ep("pilot.example.com", 8080))).toBe(true);
+    });
+  });
+
+  test("a + in a fragment value stays a +, not a space", () => {
+    // The PC's token is base64url and cannot hold one; a stray + must still not become a different secret.
+    const parsed = parseUrl(`https://pilot.botmakerhub.com/p/${PC_A}#t=a+b&k=${KEY}`);
+    expect(parsed?.token).toBe("a+b");
   });
 });
