@@ -5,7 +5,7 @@ import { ACCOUNT_PCS_KEY, DEVICE_ID_KEY, connectAccount, deviceFrame, type Accou
 import { loadConnections, parseUrl, upsertConnection } from "./config";
 import { deviceFrameSource, setDeviceFrameSource } from "./relaySocket";
 import {
-  checkCode, commit, deviceKeys, fromBase64Url, importKeyPair, memoryKeyStore, openSealed, publicRaw, seal,
+  checkCode, commit, deviceKeys, fromBase64Url, importKeyPair, memoryKeyStore, openSealed, publicRaw, rekeyAuth, seal,
   toBase64Url,
 } from "./seal";
 import { FakeSocket } from "./testSocket";
@@ -29,6 +29,16 @@ const REQ = "abcdefghijklmnopqrstuvwxyz";
 const OTHER_DEVICE = "zyxwvutsrqponmlkjihgfedcba";
 const QR_PC = "qrqrqrqrqrqrqrqrqrqrqrqrqr";
 const KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";
+/** The relay key a re-key mints (KEY is the one the phone holds). */
+const NEW_KEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8";
+/** A byte-identical copy of botmaker-core's `src/test/resources/rekey-auth-golden.json` (RelayAccount.rekeyAuth). */
+const R = JSON.parse(readFileSync(join(process.cwd(), "src", "rekey-auth-golden.json"), "utf8")) as {
+  oldK: string;
+  pcId: string;
+  t: string;
+  k: string;
+  auth: string;
+};
 const STAMP = "AAECAwQFBgcICQoLDA0ODw"; // 16 bytes
 const enc = new TextEncoder();
 
@@ -62,7 +72,7 @@ function relay(ws: FakeSocket, msg: Record<string, unknown>) {
 }
 
 /** A pairing sealed to `keys`, as the relay carries it. */
-async function sealTo(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string }) {
+async function sealTo(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string; auth?: string }) {
   return toBase64Url(await seal(await publicRaw(keys), enc.encode(JSON.stringify(pairing))));
 }
 
@@ -385,9 +395,8 @@ describe("approving (an approved phone)", () => {
 
   test("rekeyDueThenSecondApproveWorks", async () => {
     const { account, ws, keys } = await connected();
-    // The approver paired with this PC by QR; the PC is the account's own (the relay's pcs list).
+    // The approver paired with this PC by QR.
     upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=the-token&k=${KEY}`)!);
-    await ownPcsAre(account, ws, [PC_ID]);
     const { salt, joiner, joinerPub } = await request(account, ws);
     const codes = vi.fn();
     account.on("checkCode", codes);
@@ -399,16 +408,17 @@ describe("approving (an approved phone)", () => {
     await expect(account.approve(REQ)).rejects.toThrow(); // one answer in flight at a time
     // The PC must re-key first: the relay keeps the request for this opener to answer afterwards.
     relay(ws, { type: "error", of: "approve", reason: "rekey-due", requestId: REQ });
-    // The PC re-keys and the relay brings this phone its new pairing.
-    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealTo(keys, { pcId: PC_ID, t: "new-token", k: KEY }),
-      stamp: STAMP });
+    // The PC re-keys and the relay brings this phone its new pairing, with the PC's proof under the held key.
+    const auth = await rekeyAuth(KEY, PC_ID, "new-token", NEW_KEY);
+    relay(ws, { type: "pairing", pcId: PC_ID,
+      sealed: await sealTo(keys, { pcId: PC_ID, t: "new-token", k: NEW_KEY, auth }), stamp: STAMP });
     await until(() => sentOf(ws, "pairing-ack").length === 1);
     await account.approve(REQ);
     await until(() => sentOf(ws, "approve").length === 2);
     expect(sentOf(ws, "approve")[1].requestId).toBe(REQ);
-    // The second approve seals the NEW pairing, not the stale one.
+    // The second approve seals the NEW pairing, not the stale one, and as a join pairing: no re-key proof.
     const opened = await openSealed(joiner.privateKey, joinerPub, fromBase64Url(sentOf(ws, "approve")[1].sealed as string));
-    expect(opened).toEqual({ pcId: PC_ID, t: "new-token", k: KEY });
+    expect(opened).toStrictEqual({ pcId: PC_ID, t: "new-token", k: NEW_KEY });
     // A final error settles it: nothing more to answer.
     relay(ws, { type: "error", of: "approve", reason: "expired", requestId: REQ });
     await expect(account.approve(REQ)).rejects.toThrow();
@@ -475,7 +485,7 @@ describe("pairings", () => {
     await until(() => codes.mock.calls.length === 1);
   }
 
-  async function sealed(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string }) {
+  async function sealed(keys: CryptoKeyPair, pairing: { pcId: string; t: string; k: string; auth?: string }) {
     return toBase64Url(await seal(await publicRaw(keys), enc.encode(JSON.stringify(pairing))));
   }
 
@@ -591,15 +601,77 @@ describe("pairings", () => {
     expect(loadConnections()).toHaveLength(0);
   });
 
-  test("rekeyForQrPairedOwnPcAccepted", async () => {
-    const { account, ws, keys } = await connected();
+  test("rekeyAuthMatchesCore", async () => {
+    expect(await rekeyAuth(R.oldK, R.pcId, R.t, R.k)).toBe(R.auth);
+  });
+
+  /** A re-key pairing as the PC makes it: the new t and k, with the proof under `heldKey`. */
+  async function rekey(keys: CryptoKeyPair, t: string, heldKey = KEY) {
+    return sealed(keys, { pcId: PC_ID, t, k: NEW_KEY, auth: await rekeyAuth(heldKey, PC_ID, t, NEW_KEY) });
+  }
+
+  test("rekeyWithValidAuthReplacesQr", async () => {
+    const { ws, keys } = await connected();
     upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=old-qr-token&k=${KEY}`)!);
-    await ownPcsAre(account, ws, [PC_ID]);
-    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "rekeyed", k: KEY }),
-      stamp: STAMP });
+    // No pcs answer: the relay's list has no say, the proof alone decides.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "rekeyed"), stamp: STAMP });
     await until(() => sentOf(ws, "pairing-ack").length === 1);
     expect(loadConnections()).toHaveLength(1);
     expect(loadConnections()[0].endpoint.token).toBe("rekeyed");
+    expect(loadConnections()[0].endpoint.relay?.key).toBe(NEW_KEY);
+  });
+
+  test("rekeyWithBadAuthIgnored", async () => {
+    const { account, ws, keys } = await connected();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const qr = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=qr-token&k=${KEY}`)!;
+    upsertConnection(qr);
+    localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID]));
+    await ownPcsAre(account, ws, [PC_ID]);
+    const got = vi.fn();
+    account.on("pairing", got);
+    // Proof under a key this phone does not hold (the relay's guess), then a proof for other values, then garbage.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "evil", NEW_KEY), stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys,
+      { pcId: PC_ID, t: "evil", k: NEW_KEY, auth: await rekeyAuth(KEY, PC_ID, "other", NEW_KEY) }), stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID,
+      sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: NEW_KEY, auth: "not-a-mac" }), stamp: STAMP });
+    await settle();
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()).toHaveLength(1);
+    expect(loadConnections()[0].endpoint).toEqual(qr);
+    expect(got).not.toHaveBeenCalled();
+  });
+
+  test("rekeyWithoutAuthIgnored", async () => {
+    const { account, ws, keys } = await connected();
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const held = parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=old-token&k=${KEY}`)!;
+    upsertConnection(held);
+    // Even a PC the account brought and the relay lists as its own: no proof, no re-key.
+    localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID]));
+    await ownPcsAre(account, ws, [PC_ID]);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "evil", k: NEW_KEY }),
+      stamp: STAMP });
+    await settle();
+    expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
+    expect(loadConnections()[0].endpoint).toEqual(held);
+  });
+
+  test("rekeyOfQrPairingDoesNotMarkAccountPc", async () => {
+    const { ws, keys } = await connected();
+    upsertConnection(parseUrl(`https://pilot.botmakerhub.com/p/${PC_ID}#t=qr-token&k=${KEY}`)!);
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "rekeyed"), stamp: STAMP });
+    await until(() => sentOf(ws, "pairing-ack").length === 1);
+    // Still a QR pairing: sign out keeps it.
+    expect(localStorage.getItem(ACCOUNT_PCS_KEY)).toBeNull();
+  });
+
+  test("a pcs answer forgets account PCs the account no longer has", async () => {
+    const { account, ws } = await connected();
+    localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID, QR_PC]));
+    await ownPcsAre(account, ws, [QR_PC]);
+    expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([QR_PC]);
   });
 
   test("an own PC with no saved pairing is not a re-key: ignored", async () => {
@@ -608,6 +680,8 @@ describe("pairings", () => {
     await ownPcsAre(account, ws, [PC_ID]);
     relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "x", k: KEY }),
       stamp: STAMP });
+    // A proof does not help either: no held key to check it under, so only an own join may bring this PC.
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "x"), stamp: STAMP });
     await settle();
     expect(sentOf(ws, "pairing-ack")).toHaveLength(0);
     expect(loadConnections()).toHaveLength(0);
@@ -619,12 +693,12 @@ describe("pairings", () => {
     localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify([PC_ID]));
     const got = vi.fn();
     account.on("pairing", got);
-    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await sealed(keys, { pcId: PC_ID, t: "new-token", k: KEY }),
-      stamp: STAMP });
+    relay(ws, { type: "pairing", pcId: PC_ID, sealed: await rekey(keys, "new-token"), stamp: STAMP });
     await until(() => sentOf(ws, "pairing-ack").length === 1);
     expect(loadConnections()).toHaveLength(1);
     expect(loadConnections()[0].endpoint.token).toBe("new-token");
     expect(got).toHaveBeenCalledTimes(1);
+    expect(JSON.parse(localStorage.getItem(ACCOUNT_PCS_KEY)!)).toEqual([PC_ID]);
   });
 
   test("a tampered pairing is not saved and not acked", async () => {

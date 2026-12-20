@@ -1,8 +1,8 @@
 import { loadConnections, upsertConnection, validEndpoint } from "./config";
 import { setDeviceFrameSource } from "./relaySocket";
 import {
-  checkCode, commit, deviceKeys, deviceProof, fromBase64Url, isBase64UrlBytes, openSealed, publicRaw, sameBytes, seal,
-  toBase64Url,
+  checkCode, commit, deviceKeys, deviceProof, fromBase64Url, isBase64UrlBytes, openSealed, publicRaw, rekeyAuthValid,
+  sameBytes, seal, toBase64Url,
 } from "./seal";
 import type { Endpoint } from "./types";
 
@@ -24,10 +24,10 @@ import type { Endpoint } from "./types";
  *     A request stays until the relay settles it: after `rekey-due`, `busy` or `failed` the phone may answer again,
  *     and after a `join-open` `busy` open again with a fresh nonce.
  *  5. `pairing{pcId, sealed, stamp}`: taken only for this phone's own join of that PC once its code was shown (kept
- *     in localStorage for 10 minutes, so it survives a reconnect), as a re-key of a PC the account brought, or as a
- *     re-key of a PC the relay lists as the account's own that this phone holds a pairing for. Opened with the device
- *     key, saved as a QR scan saves it (replacing the old pairing), then acked with the stamp. Any other pairing is
- *     ignored, never saved and never acked.
+ *     in localStorage for 10 minutes, so it survives a reconnect), or as a re-key of a pairing this phone holds (QR
+ *     or account) whose `auth` verifies under the held relay key (seal.rekeyAuthValid; the relay cannot make it).
+ *     Opened with the device key, saved as a QR scan saves it (replacing the old pairing), then acked with the stamp.
+ *     Any other pairing is ignored, never saved and never acked. A pcs answer forgets the account PCs not in it.
  *  6. Pilot pipes get the `device` frame (it holds an ID token) only for the PCs of the relay's last `pcs` answer.
  *
  * Nothing here logs a token, a key, a salt, a nonce or a pairing.
@@ -172,6 +172,19 @@ function rememberAccountPc(pcId: string) {
   }
 }
 
+/** Forgets the account PCs the account no longer has (the relay's pcs answer): only a removal, never an addition. */
+function keepAccountPcs(own: Set<string>) {
+  const list = accountPcs();
+  const kept = list.filter((pcId) => own.has(pcId));
+  if (kept.length === list.length) return;
+  try {
+    if (kept.length) localStorage.setItem(ACCOUNT_PCS_KEY, JSON.stringify(kept));
+    else localStorage.removeItem(ACCOUNT_PCS_KEY);
+  } catch {
+    /* ignore */
+  }
+}
+
 /** Where this phone keeps its outstanding joins, so their pairing is still taken after a reconnect. */
 export const OWN_JOINS_KEY = "botpilot.ownJoins";
 
@@ -217,6 +230,11 @@ function keepJoin(join: KeptJoin) {
 /** Forgets the kept joins matching `drop`. */
 function dropKeptJoins(drop: (j: KeptJoin) => boolean) {
   saveKeptJoins(keptJoins().filter((j) => !drop(j)));
+}
+
+/** Forgets every outstanding join (sign out): another account's pairing is never taken as this one's answer. */
+export function forgetOwnJoins(): void {
+  saveKeptJoins([]);
 }
 
 function defaultName(): string {
@@ -429,6 +447,7 @@ export function connectAccount(
             && isText(e.name) && typeof e.online === "boolean" && typeof e.approved === "boolean")
             .map((e) => ({ pcId: e.pcId, name: e.name, online: e.online, approved: e.approved }));
           ownPcs = new Set(list.map((e) => e.pcId));
+          keepAccountPcs(ownPcs);
           for (const w of pcsWaiting.splice(0)) w.resolve(list);
           emit("pcs", list);
         }
@@ -549,20 +568,20 @@ export function connectAccount(
     // Anyone, a hostile relay too, can seal to a public key. Taken only:
     // - as the answer to this phone's own join of that PC once its code was shown (kept across reconnects: the relay
     //   re-sends an unacked pairing after hello-device), the user's explicit choice, so it replaces a QR pairing;
-    // - as a re-key of a pairing the account brought;
-    // - as a re-key of a PC the relay lists as this account's own, for which this phone holds a pairing (QR too).
+    // - as a re-key of a pairing this phone holds (QR or account), when its `auth` proves it under the held relay
+    //   key: only that PC knows the key, so no relay-supplied list enters the decision.
     const ownJoin = joins.some((j) => j.pcId === pcId && j.requestId !== null && j.codeShown)
       || keptJoins().some((j) => j.pcId === pcId && j.codeShown);
-    const accountPc = accountPcs().includes(pcId);
-    const rekeyOfOwn = !!ownPcs?.has(pcId) && loadConnections().some((c) => c.endpoint.relay?.pcId === pcId);
-    if (!ownJoin && !accountPc && !rekeyOfOwn) {
+    const heldKey = loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint.relay?.key;
+    if (!ownJoin && heldKey === undefined) {
       console.warn("account: pairing not asked for, ignored", pcId);
       return;
     }
     let endpoint: Endpoint;
+    let opened: Awaited<ReturnType<typeof openSealed>>;
     try {
       const pair = await keys;
-      const opened = await openSealed(pair.privateKey, await pub, fromBase64Url(m.sealed));
+      opened = await openSealed(pair.privateKey, await pub, fromBase64Url(m.sealed));
       if (opened.pcId !== pcId) throw new Error("pairing for another PC");
       endpoint = {
         host: relayHost, port: relayPort, token: opened.t, secure, relay: { pcId: opened.pcId, key: opened.k },
@@ -572,13 +591,24 @@ export function connectAccount(
       emit("error", { of: "pairing", reason: "tampered" });
       return;
     }
+    const held = loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint.relay?.key;
+    const proven = held !== undefined && (await rekeyAuthValid(held, opened));
+    // Re-checked after the last await, with no await from here on: the join may have been answered or refused
+    // meanwhile (a duplicate pairing then finds it spent).
+    const answersJoin = joins.some((j) => j.pcId === pcId && j.requestId !== null && j.codeShown)
+      || keptJoins().some((j) => j.pcId === pcId && j.codeShown);
+    if (!answersJoin && !proven) {
+      console.warn("account: re-key without valid proof, ignored", pcId);
+      return;
+    }
     // The PC's joins are answered: no second pairing for them. Re-checked after the awaits (a join-refused or a
     // duplicate pairing may have removed them meanwhile).
     for (let i = joins.length - 1; i >= 0; i--) if (joins[i].pcId === pcId && joins[i].requestId !== null) joins.splice(i, 1);
     dropKeptJoins((j) => j.pcId === pcId);
     // Saved exactly as a QR scan saves it (App.connect), so Pilot itself needs no change. Acked only once saved.
     upsertConnection(endpoint);
-    rememberAccountPc(pcId);
+    // A join brings an account PC; a re-key keeps what the pairing was (a QR one stays QR: sign out keeps it).
+    if (answersJoin) rememberAccountPc(pcId);
     write("pairing-ack", { pcId, stamp });
     emit("pairing", { pcId, endpoint });
   }

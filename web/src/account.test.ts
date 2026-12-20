@@ -50,7 +50,10 @@ vi.mock("firebase/auth", () => {
   };
 });
 
-import { UPDATE_WEBVIEW, accountsNotice, nativeBackend, signIn, webBackend, type AuthBackend } from "./account";
+import {
+  UPDATE_WEBVIEW, accountsNotice, nativeBackend, signIn, signOut, webBackend, type AuthBackend,
+} from "./account";
+import { DEVICE_ID_KEY, OWN_JOINS_KEY } from "./accountSocket";
 
 afterEach(() => {
   vi.clearAllMocks();
@@ -125,6 +128,20 @@ describe("linkFlowOnAccountExistsWithDifferentCredential", () => {
     await expect(signIn("google", backend)).rejects.toThrow("cancelled");
     expect(backend.link).not.toHaveBeenCalled();
     expect(backend.signIn).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("signOut", () => {
+  test("forgets this phone's outstanding joins", async () => {
+    localStorage.setItem(OWN_JOINS_KEY, JSON.stringify([{ pcId: "x", requestId: "y", codeShown: true, createdAt: 1 }]));
+    localStorage.setItem(DEVICE_ID_KEY, "abcdefghijklmnopqrstuvwxyz");
+    const backend: AuthBackend = {
+      signIn: vi.fn(), link: vi.fn(), idToken: vi.fn(), signOut: vi.fn(async () => undefined), deleteUser: vi.fn(),
+    };
+    await signOut(backend);
+    expect(backend.signOut).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(OWN_JOINS_KEY)).toBeNull();
+    expect(localStorage.getItem(DEVICE_ID_KEY)).toBeNull();
   });
 });
 

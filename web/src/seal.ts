@@ -13,6 +13,9 @@ import { hkdf } from "./relayCrypto";
  *   uint32_be(SHA-256("botmaker-check-v1" || devicePub || salt || nonce)[0..4]) mod 1e6, zero-padded to 6.
  * - Device proof: key = HKDF-SHA256(ikm = X25519(devicePriv, ePub), salt = ePub || devicePub,
  *   info = "botmaker-device-proof-v1", 32 bytes); mac = HMAC-SHA256(key, nonce || UTF-8(deviceId)).
+ * - Re-key proof (rekey-auth-golden.json, core's RelayAccount.rekeyAuth): key = HKDF-SHA256(ikm = raw old k,
+ *   salt = empty, info = "botmaker-rekey-v1", 32 bytes); auth = base64url(HMAC-SHA256(key,
+ *   UTF-8(pcId) || 0x00 || UTF-8(t) || 0x00 || UTF-8(k))), t and k the new pairing's.
  *
  * Nothing here logs a key, a token or a plaintext.
  */
@@ -26,11 +29,15 @@ const CHECK_TAG = ascii.encode("botmaker-check-v1");
 const PROOF_INFO = ascii.encode("botmaker-device-proof-v1");
 const X25519 = { name: "X25519" } as const;
 
-/** What a sealed pairing holds: the PC, its pairing token and its relay key, as core writes them. */
+/**
+ * What a sealed pairing holds: the PC, its pairing token and its relay key, as core writes them; a re-key's also
+ * carries `auth`, the PC's proof under the relay key the phone held before (rekeyAuth).
+ */
 export interface SealedPairing {
   pcId: string;
   t: string;
   k: string;
+  auth?: string;
 }
 
 /** A copy whose buffer is a plain ArrayBuffer, which Web Crypto's typings ask for. */
@@ -259,7 +266,36 @@ export async function openSealed(priv: CryptoKey, devicePubRaw: Uint8Array, blob
     || typeof o.k !== "string") {
     throw new Error("sealed blob is not a pairing");
   }
-  return { pcId: o.pcId, t: o.t, k: o.k };
+  const out: SealedPairing = { pcId: o.pcId, t: o.t, k: o.k };
+  if (typeof o.auth === "string") out.auth = o.auth;
+  return out;
+}
+
+// ---- re-key proof
+
+const REKEY_INFO = ascii.encode("botmaker-rekey-v1");
+
+async function rekeyMac(oldK: string, pcId: string, t: string, k: string): Promise<Uint8Array> {
+  const key = await hkdf(fromBase64Url(oldK), new Uint8Array(0), REKEY_INFO, KEY_BYTES);
+  const hmac = await crypto.subtle.importKey("raw", buf(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const zero = new Uint8Array([0]);
+  return new Uint8Array(await crypto.subtle.sign("HMAC", hmac,
+    concat(ascii.encode(pcId), zero, ascii.encode(t), zero, ascii.encode(k))));
+}
+
+/** The PC's proof that the pairing {pcId, t, k} comes from the holder of `oldK` (the relay key it replaces). */
+export async function rekeyAuth(oldK: string, pcId: string, t: string, k: string): Promise<string> {
+  return toBase64Url(await rekeyMac(oldK, pcId, t, k));
+}
+
+/** Whether `p.auth` proves `p` under `heldK`, the relay key this phone holds for `p.pcId`; compared in constant time. */
+export async function rekeyAuthValid(heldK: string, p: SealedPairing): Promise<boolean> {
+  if (!isBase64UrlBytes(p.auth, KEY_BYTES)) return false;
+  try {
+    return sameBytes(await rekeyMac(heldK, p.pcId, p.t, p.k), fromBase64Url(p.auth));
+  } catch {
+    return false; // a held key that is not base64url
+  }
 }
 
 // ---- commit then reveal

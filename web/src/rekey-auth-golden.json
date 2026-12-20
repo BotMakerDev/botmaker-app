@@ -1,0 +1,8 @@
+{
+  "info": "auth = base64url(HMAC-SHA256(HKDF-SHA256(raw(oldK), salt empty, 'botmaker-rekey-v1', 32), pcId 0x00 t 0x00 k))",
+  "oldK": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+  "pcId": "mfrggzdfmztwq2lknnwg23tpob",
+  "t": "golden-new-token",
+  "k": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+  "auth": "UZV94t6YTUJTESjZSb-uQLQdf8oEqiwiqOisskxdD7U"
+}

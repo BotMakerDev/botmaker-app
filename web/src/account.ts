@@ -1,6 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
-import { forgetDeviceId } from "./accountSocket";
+import { forgetDeviceId, forgetOwnJoins } from "./accountSocket";
 import { setDeviceFrameSource } from "./relaySocket";
 import { forgetDeviceKeys, x25519Supported } from "./seal";
 
@@ -69,6 +69,7 @@ export async function signOut(backend: AuthBackend): Promise<void> {
   setDeviceFrameSource(null);
   await backend.signOut();
   forgetDeviceId();
+  forgetOwnJoins();
   await forgetDeviceKeys().catch(() => undefined);
 }
 
