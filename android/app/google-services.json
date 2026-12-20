@@ -22,6 +22,14 @@
           }
         },
         {
+          "client_id": "728270554919-745cfasjt79kmlo2rkoqqf8na51o61t6.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "dev.liqiye.botpilot",
+            "certificate_hash": "72a2705fe8c4b4bf347c3f487ee9b488e864b027"
+          }
+        },
+        {
           "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
           "client_type": 3
         }
