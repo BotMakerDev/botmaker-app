@@ -457,6 +457,15 @@ describe("relay links: fix round 1", () => {
       history.replaceState({}, "", `/p/${PC_A}#t=tok`);
       expect(initialEndpoint()).toBeNull();
     });
+
+    test("a malformed /p/ path names no PC, so it never opens a saved direct connection", () => {
+      upsertConnection(ep("lan", 1));
+      upsertConnection(saved(PC_B));
+      for (const path of ["/p/a/b", "/p/", "/p/NOT-A-PC-ID"]) {
+        history.replaceState({}, "", path);
+        expect(initialEndpoint(), path).toBeNull();
+      }
+    });
   });
 
   test("a relay link served over plain http from a public host is not trusted", () => {

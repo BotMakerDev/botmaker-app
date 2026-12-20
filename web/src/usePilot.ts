@@ -4,6 +4,7 @@ import type {
   TraceLine, VideoStreamInfo,
 } from "./types";
 import { wsUrl } from "./config";
+import { RELAY_NOTES, RelaySocket } from "./relaySocket";
 
 const OVERLAY_TTL_MS = 1200;
 
@@ -61,6 +62,9 @@ function canDecodeH264(): boolean {
  */
 export function usePilot(endpoint: Endpoint | null) {
   const [status, setStatus] = useState<ConnStatus>("closed");
+  // Why the relay ended the last socket, in words for the user ("This PC is offline."), until the next one opens.
+  // Null for a direct socket, and while connected.
+  const [closeNote, setCloseNote] = useState<string | null>(null);
   const [runState, setRunState] = useState<RunState>("stopped");
   // Whether the host can synthesize input without hijacking its real cursor (see PilotInputService).
   const [backgroundInput, setBackgroundInput] = useState(true);
@@ -133,6 +137,7 @@ export function usePilot(endpoint: Endpoint | null) {
     let stamp = 0;
 
     setStatus("connecting");
+    setCloseNote(null);
     setRunState("stopped");
     setBackgroundInput(true);
     setReason(null);
@@ -227,7 +232,9 @@ export function usePilot(endpoint: Endpoint | null) {
       window.clearTimeout(reconnectTimer);
       let ws: WebSocket;
       try {
-        ws = new WebSocket(wsUrl(endpoint));
+        // Through the relay, the socket is end-to-end encrypted with the PC. RelaySocket has the part of WebSocket
+        // used below (readyState, binaryType, send, close and the four handlers), with the same values and events.
+        ws = endpoint.relay ? (new RelaySocket(endpoint) as unknown as WebSocket) : new WebSocket(wsUrl(endpoint));
       } catch {
         final = true;
         setStatus("invalid");
@@ -239,6 +246,7 @@ export function usePilot(endpoint: Endpoint | null) {
 
       ws.onopen = () => {
         setStatus("connected");
+        setCloseNote(null);
         backoff = FIRST_BACKOFF_MS;
         // Studio replays the run's recent trace on every connect, so what was held before would arrive twice.
         setTrace([]);
@@ -249,6 +257,8 @@ export function usePilot(endpoint: Endpoint | null) {
       };
       ws.onclose = (ev) => {
         release();
+        // The relay's words (the PC is offline, the pairing changed…) are for the user; a direct socket's are not.
+        setCloseNote(endpoint.relay && RELAY_NOTES.includes(ev?.reason) ? ev.reason : null);
         if (ev?.code === BAD_TOKEN) {
           final = true;
           setStatus("rejected");
@@ -453,7 +463,7 @@ export function usePilot(endpoint: Endpoint | null) {
   const clearTrace = useCallback(() => setTrace([]), []);
 
   return {
-    status, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
+    status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
     notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer,
   };
 }

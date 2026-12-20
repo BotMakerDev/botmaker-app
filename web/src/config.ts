@@ -31,6 +31,8 @@ export function initialEndpoint(): Endpoint | null {
     // No usable fragment (a reload): only the saved connection to the PC this page names. The newest one may be
     // another PC, and opening it from here would show the wrong machine.
     const pcId = /^\/p\/([^/]*)\/?$/.exec(loc.pathname)?.[1];
+    // A malformed path names no PC: an undefined pcId would match every saved direct connection.
+    if (!pcId || !PC_ID.test(pcId)) return null;
     return loadConnections().find((c) => c.endpoint.relay?.pcId === pcId)?.endpoint ?? null;
   }
   const token = new URLSearchParams(loc.search).get("token");

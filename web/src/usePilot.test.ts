@@ -729,3 +729,55 @@ describe("the trace", () => {
     h.unmount();
   });
 });
+
+describe("through the relay", () => {
+  const RELAY: Endpoint = {
+    host: "pilot.botmakerhub.com", port: 443, token: "tok", secure: true,
+    relay: { pcId: "mfrggzdfmztwq2lknnwg23tpob", key: "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8" },
+  };
+
+  test("a relay endpoint dials the relay's phone path, with no token in the URL", () => {
+    const h = harness(RELAY);
+    expect(h.socket().url).toBe("wss://pilot.botmakerhub.com/relay/phone/mfrggzdfmztwq2lknnwg23tpob");
+    h.unmount();
+  });
+
+  test("an offline PC is said so, and retried", () => {
+    vi.useFakeTimers();
+    const h = harness(RELAY);
+    act(() => {
+      h.socket().open();
+      h.socket().deliver('{"type":"offline","v":1}');
+      h.socket().close(1000, "Offline");
+    });
+    expect(h.api().status).toBe("reconnecting");
+    expect(h.api().closeNote).toBe("This PC is offline.");
+    act(() => vi.advanceTimersByTime(1000));
+    expect(FakeSocket.instances).toHaveLength(2);
+    h.unmount();
+  });
+
+  test("a refused phone is told the pairing changed, and not retried", () => {
+    vi.useFakeTimers();
+    const h = harness(RELAY);
+    act(() => {
+      h.socket().open();
+      h.socket().close(1008, "The PC refused");
+    });
+    expect(h.api().status).toBe("rejected");
+    expect(h.api().closeNote).toBe("The pairing changed: scan the code again.");
+    act(() => vi.advanceTimersByTime(60_000));
+    expect(FakeSocket.instances).toHaveLength(1);
+    h.unmount();
+  });
+
+  test("a direct socket's close reason is not shown", () => {
+    const h = harness();
+    act(() => {
+      h.socket().open();
+      h.socket().close(1000, "This PC is offline.");
+    });
+    expect(h.api().closeNote).toBeNull();
+    h.unmount();
+  });
+});

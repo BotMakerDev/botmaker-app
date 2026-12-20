@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "BotMaker Pilot relay end-to-end crypto, by example. Fixed inputs, fully deterministic.",
+    "keys: HKDF-SHA256(ikm = key, salt = phoneSalt || pcSalt, info = phoneToPcInfo or pcToPhoneInfo as ASCII, L = 32).",
+    "frame = AES-256-GCM(key, nonce, kind || payload, no AAD) as ciphertext || 16-byte tag; nonce = 4 zero bytes || 8-byte big-endian counter, 0 for the first frame of each direction; the nonce is never sent.",
+    "kind: 0 = text, 1 = binary. Frames of one direction are sealed in the order listed, counters 0, 1, 2.",
+    "Read byte-identically by botmaker-core's RelayCryptoTest and botmaker-pilot's tests: never edit one copy alone. Every value is lowercase hex except the two infos, which are ASCII."
+  ],
+  "key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "phoneSalt": "202122232425262728292a2b2c2d2e2f",
+  "pcSalt": "404142434445464748494a4b4c4d4e4f",
+  "phoneToPcInfo": "botmaker-relay v1 phone->pc",
+  "pcToPhoneInfo": "botmaker-relay v1 pc->phone",
+  "phoneToPcKey": "130d905b45e52ee77f5ab659e4c05bfde2e7e4bd9e3c192d0c66b23ca87cd9eb",
+  "pcToPhoneKey": "c6193c2f3f13b2dd82f204326d5c9be49365e4611b09d3099ec3f94ddb612b0b",
+  "pcToPhone": [
+    {"kind": 0, "payload": "7b2274797065223a227374617465222c2272756e223a227231227d", "nonce": "000000000000000000000000", "frame": "c609dd8ee06b2d181b8db43a65e7dbb3d455f1554ceaff86d732ce8d7dc2b0c2597df0a2e2c0d3497ebda519"},
+    {"kind": 1, "payload": "010203ff", "nonce": "000000000000000000000001", "frame": "575be22d3969744e9c2abf5a6a77fc7fbce816b38d"},
+    {"kind": 0, "payload": "", "nonce": "000000000000000000000002", "frame": "572014244133be34117ba0bf5bd63ecb37"}
+  ],
+  "phoneToPc": [
+    {"kind": 0, "payload": "7b2274797065223a22636d64222c22646f223a227061757365227d", "nonce": "000000000000000000000000", "frame": "a23221d6e74a6826b9d86226e7af5624cd8b0db7bb18b91ce475d969f2fbd99262181220517ddc27044d9be3"},
+    {"kind": 1, "payload": "deadbeef00", "nonce": "000000000000000000000001", "frame": "9510fb7dcb46e49245813b4d20dfba7b2b04020d97a1"},
+    {"kind": 0, "payload": "", "nonce": "000000000000000000000002", "frame": "914f7e969d9a8e6ca3103e40eb6c524118"}
+  ]
+}

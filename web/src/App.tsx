@@ -28,7 +28,9 @@ import { statusOf } from "./status";
 import { choosable, siblings } from "./runs";
 
 /** What the overlay says while the socket is not live. */
-function connectionMessage(status: ConnStatus): string {
+function connectionMessage(status: ConnStatus, closeNote: string | null): string {
+  // The relay's own words (offline, busy, the pairing changed) say more than the generic line.
+  if (closeNote && status !== "connecting") return closeNote;
   switch (status) {
     case "connecting":
       return "Connecting…";
@@ -46,7 +48,7 @@ export function App() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const { available: updateAvailable, latest } = useAppUpdate();
   const {
-    status, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
+    status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
     notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer,
   } = usePilot(endpoint);
   const shownStatus = statusOf(statuses, shownRun);
@@ -231,7 +233,7 @@ export function App() {
           {notice && <div className="notice">{notice}</div>}
           {status !== "connected" && (
             <div className="reconnect-overlay">
-              <p>{connectionMessage(status)}</p>
+              <p>{connectionMessage(status, closeNote)}</p>
               {status === "reconnecting" && (
                 <ol className="reach-steps">
                   {reachSteps(endpoint).map((step) => (

@@ -14,7 +14,7 @@ export class FakeSocket {
   binaryType = "blob";
   sent: string[] = [];
   onopen: (() => void) | null = null;
-  onclose: ((ev: { code: number }) => void) | null = null;
+  onclose: ((ev: { code: number; reason: string }) => void) | null = null;
   onerror: (() => void) | null = null;
   onmessage: ((ev: { data: unknown }) => void) | null = null;
 
@@ -26,10 +26,10 @@ export class FakeSocket {
     this.sent.push(data);
   }
 
-  close(code = 1000) {
+  close(code = 1000, reason = "") {
     if (this.readyState === FakeSocket.CLOSED) return;
     this.readyState = FakeSocket.CLOSED;
-    this.onclose?.({ code });
+    this.onclose?.({ code, reason });
   }
 
   /* Test-side drivers. */
