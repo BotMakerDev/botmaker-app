@@ -14,48 +14,19 @@
       },
       "oauth_client": [
         {
-          "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
-          "client_type": 3
-        }
-      ],
-      "api_key": [
-        {
-          "current_key": "AIzaSyAN6Nk5fNxMzKs2egZEnGfZfWNS7PIUTEM"
-        }
-      ],
-      "services": {
-        "appinvite_service": {
-          "other_platform_oauth_client": [
-            {
-              "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
-              "client_type": 3
-            }
-          ]
-        }
-      }
-    },
-    {
-      "client_info": {
-        "mobilesdk_app_id": "1:728270554919:android:b45917ff77d771bce0cb02",
-        "android_client_info": {
-          "package_name": "dev.liqiye.botpilot"
-        }
-      },
-      "oauth_client": [
-        {
-          "client_id": "728270554919-1mrja9fjucvlc6qg97nvf758ouo6olc6.apps.googleusercontent.com",
+          "client_id": "728270554919-ik8pgfeg3tnrch0f9r5hjcjv6gmkmqdr.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "dev.liqiye.botpilot",
-            "certificate_hash": "12b7246ee1d505f537dd5be1fcdb82dfac78c8ba"
+            "package_name": "com.botmakerhub.app",
+            "certificate_hash": "72a2705fe8c4b4bf347c3f487ee9b488e864b027"
           }
         },
         {
-          "client_id": "728270554919-745cfasjt79kmlo2rkoqqf8na51o61t6.apps.googleusercontent.com",
+          "client_id": "728270554919-q1o27fjtj5bop3jfbr0vn3rr6kt22mh3.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
-            "package_name": "dev.liqiye.botpilot",
-            "certificate_hash": "72a2705fe8c4b4bf347c3f487ee9b488e864b027"
+            "package_name": "com.botmakerhub.app",
+            "certificate_hash": "12b7246ee1d505f537dd5be1fcdb82dfac78c8ba"
           }
         },
         {
