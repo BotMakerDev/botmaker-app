@@ -13,13 +13,13 @@
 # THE VERSION ARRIVES AS JRELEASER_PROJECT_VERSION, set by the workflow from the tag.
 #
 # THE ASSET NAME IS PART OF THE CONTRACT. Studio's Remote Pilot dialog shows a QR code pointing at
-# https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botmaker.apk — a permalink that
+# https://github.com/BotMakerDev/botmaker-app/releases/latest/download/botmaker.apk — a permalink that
 # resolves through the *newest* release to an asset named exactly `botmaker.apk`. Rename the file and every
 # phone that scans that code gets a 404.
 
 project:
-  name: botmaker-pilot
-  description: The BotMaker Pilot — a phone as a second screen for a running bot.
+  name: botmaker-app
+  description: The BotMaker app — a phone as a second screen for a running bot.
   longDescription: |
     A Capacitor + React client that pairs with Studio by QR code and shows a bot's live view, letting the
     operator watch and take over from a phone. Studio's Remote Pilot dialog links the newest APK directly,
@@ -30,12 +30,12 @@ project:
   copyright: LiQiyeDev
   inceptionYear: '2026'
   links:
-    homepage: https://github.com/BotMakerDev/botmaker-pilot
+    homepage: https://github.com/BotMakerDev/botmaker-app
 
 release:
   github:
     owner: BotMakerDev
-    name: botmaker-pilot
+    name: botmaker-app
     tagName: 'v{{projectVersion}}'
     releaseName: 'v{{projectVersion}}'
     # release.sh created and pushed the tag; that push is what started this workflow.

@@ -5,7 +5,7 @@ import { Capacitor, registerPlugin, type PluginListenerHandle } from "@capacitor
 declare const __APP_VERSION__: string;
 export const APP_VERSION = __APP_VERSION__;
 
-const REPO = "BotMakerDev/botmaker-pilot";
+const REPO = "BotMakerDev/botmaker-app";
 const APK = "botmaker.apk";
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 /** Stable permalink to the latest APK — the same URL Studio's install QR points at. */

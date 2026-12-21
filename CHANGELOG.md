@@ -1,6 +1,6 @@
 # Changelog
 
-What each version of `botmaker-pilot` changes, in a few bullets. The top section becomes the GitHub Release
+What each version of `botmaker-app` (`botmaker-pilot` until 2026-12-21) changes, in a few bullets. The top section becomes the GitHub Release
 notes (`tools/changelog-section.sh`), and the release refuses a version with no notes here.
 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub

@@ -64,7 +64,7 @@ paused.
 ## Layout
 
 ```
-botmaker-pilot/
+botmaker-app/
 ├── web/       Vite + React + TypeScript — the single-source-of-truth UI (browser + PWA)
 ├── android/   Capacitor Android project — wraps web/dist into an installable APK
 └── capacitor.config.ts
@@ -188,12 +188,12 @@ warning.
 
 ## Releasing the APK (fast phone install)
 
-The umbrella release tags it (`sluice release --pilot <version>`, from the umbrella root); the tag builds in CI
+The umbrella release tags it (`sluice release --app <version>`, from the umbrella root); the tag builds in CI
 (`.github/workflows/ci.yml`, job `apk`) and attaches to a GitHub Release `botmaker.apk`, its `.sha256` and
 `web.zip`.
 
 The pilot window's **Get the phone app** shows a QR pointing at the stable permalink
-`https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botmaker.apk`, which always resolves to
+`https://github.com/BotMakerDev/botmaker-app/releases/latest/download/botmaker.apk`, which always resolves to
 the newest release — scan it on the phone to download and install the latest build.
 
 ## Protocol (WebSocket `/ws?token=…`)

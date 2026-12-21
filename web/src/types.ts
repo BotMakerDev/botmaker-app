@@ -1,4 +1,4 @@
-// Wire protocol shared with the Studio-side PilotServer (see botmaker-pilot/README.md).
+// Wire protocol shared with the Studio-side PilotServer (see botmaker-app/README.md).
 
 export type RunState = "running" | "stopped" | "paused";
 
