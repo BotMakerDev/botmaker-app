@@ -38,7 +38,7 @@ export function tileName(run: RunEntry): string {
 export function runName(runs: RunEntry[], shown: string | null): string {
   // No run shown means the host shows the open project's idle views: never name a listed run for them.
   const run = runs.find((one) => one.id === shown);
-  if (!run) return "BotPilot";
+  if (!run) return "BotMaker";
   return runs.length === 1 ? run.bot : `${run.bot} · ${tileName(run)}`;
 }
 

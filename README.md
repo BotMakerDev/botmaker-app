@@ -1,13 +1,14 @@
-# BotPilot
+# The BotMaker app
 
-Remote companion client for **BotMaker**. It shows a live preview of the bots running on a computer and can
+The phone app of **BotMaker** (`com.botmakerhub.app`), named BotPilot (`dev.liqiye.botpilot`) until 2026-12-21. The
+browser storage keys keep their `botpilot.` prefix, so a browser already paired stays paired. It shows a live preview of the bots running on a computer and can
 start / stop / pause / resume them and take over their input, from a browser or an installable Android app. The
 **default** path is over your [Tailscale](https://tailscale.com) tailnet — the phone runs Tailscale signed into
 the same account (zero computer-side setup, nothing exposed publicly). Reaching the computer from **anywhere with
 no VPN on the phone** is an optional choice: Tailscale **Funnel** or a Cloudflare quick tunnel (public HTTPS). A
 plain-`ws://` LAN bind is the last-resort fallback.
 
-BotPilot is the client half. The server half is **BotMaker's core** (`botmaker-core`, `pilot/PilotServer`), the
+The app is the client half. The server half is **BotMaker's core** (`botmaker-core`, `pilot/PilotServer`), the
 process that owns the open bot and its runs. It serves this UI over HTTP and speaks a WebSocket protocol
 carrying:
 
@@ -188,11 +189,11 @@ warning.
 ## Releasing the APK (fast phone install)
 
 The umbrella release tags it (`sluice release --pilot <version>`, from the umbrella root); the tag builds in CI
-(`.github/workflows/ci.yml`, job `apk`) and attaches to a GitHub Release `botpilot.apk`, its `.sha256` and
+(`.github/workflows/ci.yml`, job `apk`) and attaches to a GitHub Release `botmaker.apk`, its `.sha256` and
 `web.zip`.
 
 The pilot window's **Get the phone app** shows a QR pointing at the stable permalink
-`https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botpilot.apk`, which always resolves to
+`https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botmaker.apk`, which always resolves to
 the newest release — scan it on the phone to download and install the latest build.
 
 ## Protocol (WebSocket `/ws?token=…`)

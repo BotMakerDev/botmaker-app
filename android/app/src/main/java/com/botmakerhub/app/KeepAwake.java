@@ -1,4 +1,4 @@
-package dev.liqiye.botpilot;
+package com.botmakerhub.app;
 
 import android.view.WindowManager;
 

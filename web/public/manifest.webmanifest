@@ -1,6 +1,6 @@
 {
-  "name": "BotPilot",
-  "short_name": "BotPilot",
+  "name": "BotMaker",
+  "short_name": "BotMaker",
   "description": "Remote live preview and control for BotMaker Studio",
   "start_url": "./",
   "scope": "./",

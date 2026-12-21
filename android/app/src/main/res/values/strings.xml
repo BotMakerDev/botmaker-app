@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">BotPilot</string>
-    <string name="title_activity_main">BotPilot</string>
-    <string name="package_name">dev.liqiye.botpilot</string>
-    <string name="custom_url_scheme">dev.liqiye.botpilot</string>
+    <string name="app_name">BotMaker</string>
+    <string name="title_activity_main">BotMaker</string>
+    <string name="package_name">com.botmakerhub.app</string>
+    <string name="custom_url_scheme">com.botmakerhub.app</string>
 </resources>

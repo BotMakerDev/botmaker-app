@@ -25,8 +25,8 @@ describe("the runs of the list", () => {
   test("are named by bot and instance, and by the bot alone when there is one", () => {
     expect(runName(RUNS, "b")).toBe("Login · Pixel 5");
     expect(runName([RUNS[0]], "a")).toBe("Farm");
-    expect(runName([], null)).toBe("BotPilot");
-    expect(runName([RUNS[0]], null)).toBe("BotPilot");
+    expect(runName([], null)).toBe("BotMaker");
+    expect(runName([RUNS[0]], null)).toBe("BotMaker");
   });
 
   test("offer a choice when there is a second one, or one that is not shown", () => {

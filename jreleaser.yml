@@ -13,8 +13,8 @@
 # THE VERSION ARRIVES AS JRELEASER_PROJECT_VERSION, set by the workflow from the tag.
 #
 # THE ASSET NAME IS PART OF THE CONTRACT. Studio's Remote Pilot dialog shows a QR code pointing at
-# https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botpilot.apk — a permalink that
-# resolves through the *newest* release to an asset named exactly `botpilot.apk`. Rename the file and every
+# https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botmaker.apk — a permalink that
+# resolves through the *newest* release to an asset named exactly `botmaker.apk`. Rename the file and every
 # phone that scans that code gets a 404.
 
 project:
@@ -56,8 +56,8 @@ release:
 
 files:
   artifacts:
-    - path: botpilot.apk
+    - path: botmaker.apk
     # What the in-app updater verifies the download against (ApkUpdater.java).
-    - path: botpilot.apk.sha256
+    - path: botmaker.apk.sha256
     # The browser page, pinned by botmaker-sdk's pom (sluice.yml, asset-pins): the name is part of that contract.
     - path: web.zip

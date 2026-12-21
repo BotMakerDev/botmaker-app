@@ -7,6 +7,35 @@
   "client": [
     {
       "client_info": {
+        "mobilesdk_app_id": "1:728270554919:android:5f6f38252f501c03e0cb02",
+        "android_client_info": {
+          "package_name": "com.botmakerhub.app"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAN6Nk5fNxMzKs2egZEnGfZfWNS7PIUTEM"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "728270554919-cssoigk92it3anpr8hhndl53blbg9bdl.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
         "mobilesdk_app_id": "1:728270554919:android:b45917ff77d771bce0cb02",
         "android_client_info": {
           "package_name": "dev.liqiye.botpilot"

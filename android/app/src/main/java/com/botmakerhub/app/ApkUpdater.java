@@ -1,4 +1,4 @@
-package dev.liqiye.botpilot;
+package com.botmakerhub.app;
 
 import android.content.Intent;
 import android.content.pm.PackageInfo;

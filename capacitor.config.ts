@@ -1,7 +1,7 @@
 import type { CapacitorConfig } from "@capacitor/cli";
 
 /**
- * BotPilot Android shell. The web client (web/dist) is bundled into the APK and loaded from the
+ * The BotMaker app's Android shell (BotPilot, `dev.liqiye.botpilot`, until 2026-12-21). The web client (web/dist) is bundled into the APK and loaded from the
  * local `https://localhost` WebView origin.
  *
  * `androidScheme: "https"` keeps the bundled app on a secure origin (so localStorage etc. behave).
@@ -10,8 +10,8 @@ import type { CapacitorConfig } from "@capacitor/cli";
  * The public ways, Funnel and a Cloudflare tunnel, use `wss://`.
  */
 const config: CapacitorConfig = {
-  appId: "dev.liqiye.botpilot",
-  appName: "BotPilot",
+  appId: "com.botmakerhub.app",
+  appName: "BotMaker",
   webDir: "web/dist",
   android: {
     allowMixedContent: true,

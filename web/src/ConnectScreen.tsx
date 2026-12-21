@@ -33,7 +33,7 @@ export const FORGET_KEEPS =
 /** Said only in a browser: the page itself comes from the relay, unlike the app's own bundled copy. */
 export const PRIVACY_BROWSER =
   "In a browser, this page is served by the relay, so you trust the relay with the code and key in the link. " +
-  "The BotPilot app runs its own copy and does not.";
+  "The BotMaker app runs its own copy and does not.";
 
 interface Props {
   onConnect: (ep: Endpoint, scanned?: boolean) => void;
@@ -90,7 +90,7 @@ export function ConnectScreen({ onConnect }: Props) {
     if (ep && ep.token && validEndpoint(ep)) {
       onConnect(ep, true);
     } else {
-      setError("That QR isn’t a BotPilot link. Scan the LEFT QR in Studio’s Remote Pilot dialog.");
+      setError("That QR isn’t a BotMaker link. Scan the LEFT QR in Studio’s Remote Pilot dialog.");
     }
   };
 
@@ -122,7 +122,7 @@ export function ConnectScreen({ onConnect }: Props) {
   const manual = recent.filter(c => !c.endpoint.relay || !accountIds.includes(c.endpoint.relay.pcId));
   return (
     <div className="connect">
-      <h1>BotPilot</h1>
+      <h1>BotMaker</h1>
       <AccountPanel onConnect={onConnect} changed={() => setRecent(loadConnections())} />
       <p className="muted">
         In BotMaker Studio open <b>Remote Pilot</b>, then scan the QR — nothing to install or register.
@@ -183,7 +183,7 @@ export function ConnectScreen({ onConnect }: Props) {
       <button className="go" onClick={submit}>Connect</button>
 
       <div className="about">
-        <span>BotPilot v{version}</span>
+        <span>BotMaker v{version}</span>
         {supported && (
           <button className="check-update" onClick={checkNow} disabled={result === "checking"}>
             {result === "checking" ? "Checking…" : "Check for updates"}

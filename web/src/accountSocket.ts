@@ -249,7 +249,7 @@ export function forgetOwnJoins(): void {
 
 function defaultName(): string {
   const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
-  return /Android/i.test(ua) ? "BotPilot on Android" : "BotPilot in a browser";
+  return /Android/i.test(ua) ? "BotMaker on Android" : "BotMaker in a browser";
 }
 
 /** One message read off the socket, if it is a version-1 object with a type. */

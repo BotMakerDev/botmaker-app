@@ -6,6 +6,14 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+### Changed
+
+- **BotPilot is now BotMaker**, with a new Android id (`com.botmakerhub.app`) and file (`botmaker.apk`). Android sees a
+  new app, so BotPilot cannot update to it: install BotMaker, sign in or scan your PC's QR code again, then uninstall
+  BotPilot.
+
 ## [0.9.0] — 2026-12-21
 
 - Sign in with Google or GitHub to see your PCs and runs, compare join codes and manage devices.

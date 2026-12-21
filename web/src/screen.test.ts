@@ -101,7 +101,7 @@ describe("the status line", () => {
 
   test("offers the one listed run while none is shown, and names none", () => {
     line([RUNS[0]], null);
-    expect(find(".name b").textContent).toBe("BotPilot");
+    expect(find(".name b").textContent).toBe("BotMaker");
     expect(find(".pill").textContent).toBe("▦ 1 run");
   });
 

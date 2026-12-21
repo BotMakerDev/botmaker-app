@@ -2,7 +2,7 @@
   "name": "botpilot-native",
   "private": true,
   "version": "0.1.0",
-  "description": "BotPilot native shell (Capacitor) — wraps web/dist into an installable Android APK",
+  "description": "BotMaker app's native shell (Capacitor) — wraps web/dist into an installable Android APK",
   "scripts": {
     "build:web": "npm --prefix web ci && npm --prefix web run build",
     "sync": "cap sync android",

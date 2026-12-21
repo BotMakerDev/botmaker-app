@@ -6,11 +6,11 @@ name: CI
 #          runs strict with noUnusedLocals + noUnusedParameters + noFallthroughCasesInSwitch, and nothing
 #          else holds that typecheck at zero errors, because nothing else runs it.
 #   apk  — version tags only: the Android/Capacitor build, whose APK is attached to the GitHub Release as
-#          `botpilot.apk`. It needs the Android SDK and a Gradle build — minutes of CI for a shell that
+#          `botmaker.apk`. It needs the Android SDK and a Gradle build — minutes of CI for a shell that
 #          changes far less often than web/ — which is why it stays off the push path.
 #
 # Studio's Remote Pilot dialog shows a QR code pointing at the stable permalink
-# https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botpilot.apk, which always resolves
+# https://github.com/BotMakerDev/botmaker-pilot/releases/latest/download/botmaker.apk, which always resolves
 # to the newest release's asset — so the phone can scan-and-install the latest build fast.
 #
 # Cut a release:  git tag v0.1.0 && git push origin v0.1.0
@@ -110,12 +110,12 @@ jobs:
         run: zip -r -X ../../web.zip .
 
       # The name is part of a contract, not a convenience: Studio's Remote Pilot QR code points at
-      # releases/latest/download/botpilot.apk, so a phone scanning it gets a 404 the moment this is renamed.
+      # releases/latest/download/botmaker.apk, so a phone scanning it gets a 404 the moment this is renamed.
       # The .sha256 beside it is what the in-app updater (ApkUpdater) checks the download against.
-      - name: Stage APK as botpilot.apk
+      - name: Stage APK as botmaker.apk
         run: |
-          cp android/app/build/outputs/apk/release/app-release.apk botpilot.apk
-          sha256sum botpilot.apk | cut -d' ' -f1 > botpilot.apk.sha256
+          cp android/app/build/outputs/apk/release/app-release.apk botmaker.apk
+          sha256sum botmaker.apk | cut -d' ' -f1 > botmaker.apk.sha256
 
       # Without the `v` — jreleaser.yml's tagName is `v{{projectVersion}}`, so passing the tag whole would
       # have it look for `vv0.1.0`.

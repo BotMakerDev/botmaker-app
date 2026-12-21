@@ -6,7 +6,7 @@ declare const __APP_VERSION__: string;
 export const APP_VERSION = __APP_VERSION__;
 
 const REPO = "BotMakerDev/botmaker-pilot";
-const APK = "botpilot.apk";
+const APK = "botmaker.apk";
 const RELEASES_API = `https://api.github.com/repos/${REPO}/releases/latest`;
 /** Stable permalink to the latest APK — the same URL Studio's install QR points at. */
 export const LATEST_APK_URL = `https://github.com/${REPO}/releases/latest/download/${APK}`;

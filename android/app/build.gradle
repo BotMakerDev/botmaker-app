@@ -12,10 +12,10 @@ def appVersionCode = Math.max(1, versionParts[0] * 1_000_000 + versionParts[1] *
 def releaseKeystore = System.getenv('ANDROID_KEYSTORE_FILE')
 
 android {
-    namespace "dev.liqiye.botpilot"
+    namespace "com.botmakerhub.app"
     compileSdk rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "dev.liqiye.botpilot"
+        applicationId "com.botmakerhub.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode appVersionCode
