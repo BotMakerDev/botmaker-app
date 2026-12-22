@@ -11,6 +11,8 @@ import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationChannelCompat;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
@@ -32,6 +34,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(ApkUpdater.class);
         registerPlugin(KeepAwake.class);
         super.onCreate(savedInstanceState);
+        createWaitingChannel();
 
         // Back steps through what the web app has open (useBack.ts) before it leaves the app.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
@@ -61,6 +64,20 @@ public class MainActivity extends BridgeActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
         }
+    }
+
+    /**
+     * The channel the wake push shows on: it pops up, sounds and vibrates. The manifest names it as FCM's default, as
+     * the push names none. Android keeps a channel's vibration as first created, so another pattern needs a new id.
+     */
+    private void createWaitingChannel() {
+        NotificationManagerCompat.from(this).createNotificationChannel(
+                new NotificationChannelCompat.Builder(getString(R.string.waiting_channel_id),
+                        NotificationManagerCompat.IMPORTANCE_HIGH)
+                        .setName(getString(R.string.waiting_channel_name))
+                        .setVibrationEnabled(true)
+                        .setVibrationPattern(new long[]{0, 400, 200, 400})
+                        .build());
     }
 
     /**

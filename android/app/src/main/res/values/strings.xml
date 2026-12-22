@@ -4,4 +4,6 @@
     <string name="title_activity_main">BotMaker</string>
     <string name="package_name">com.botmakerhub.app</string>
     <string name="custom_url_scheme">com.botmakerhub.app</string>
+    <string name="waiting_channel_id" translatable="false">waiting_runs</string>
+    <string name="waiting_channel_name">Runs waiting for you</string>
 </resources>

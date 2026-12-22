@@ -6,6 +6,13 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+### Fixed
+
+- **The notification of a run that waits for you vibrates and pops up.** It has a channel of its own, *Runs waiting for
+  you*, whose sound and vibration Android's settings change. Open the app once after the update.
+
 ## [0.11.0] — 2026-12-22
 
 ### Added
