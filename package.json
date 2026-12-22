@@ -1,5 +1,5 @@
 {
-  "name": "botpilot-native",
+  "name": "botmaker-app-native",
   "private": true,
   "version": "0.1.0",
   "description": "BotMaker app's native shell (Capacitor) — wraps web/dist into an installable Android APK",
