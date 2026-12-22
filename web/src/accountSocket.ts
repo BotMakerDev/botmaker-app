@@ -14,7 +14,7 @@ import type { Endpoint } from "./types";
  *  2. The device: `register-device{publicKey, name}` the first time, `hello-device{deviceId}` after. The relay answers
  *     `device-challenge{ePub, nonce}`; the phone answers `device-proof{deviceId, mac}` (seal.deviceProof; the id is ""
  *     while registering), and a new device gets `device{deviceId}`. Device-scoped messages wait for the proof.
- *  3. `pcs` -> `pcs{list}`, `devices` -> `devices{list}`, `remove-device{deviceId}`, `delete-account`, and
+ *  3. `pcs` -> `pcs{list}` (sent unasked too, when a PC joins or leaves the account), `devices` -> `devices{list}`, `remove-device{deviceId}`, `delete-account`, and
  *     `send{pcId, repo}` (a catalog bot for Studio on that PC) -> `sent{pcId}` or `error{of:"send", reason}`.
  *  4. Joining, commit then reveal. The joiner sends `join{pcId, commit}` for a fresh salt, gets `join-pending`, takes
  *     ONE `join-nonce` per request (a later one is ignored), sends `join-reveal{requestId, salt}` and shows the code.
@@ -292,7 +292,7 @@ interface OwnJoin {
  */
 const RETRYABLE = new Set(["rekey-due", "busy", "failed"]);
 /** A join request's life on the relay (AccountHub.JOIN_TTL); a held one older than this is forgotten. */
-const JOIN_TTL_MS = 10 * 60_000;
+export const JOIN_TTL_MS = 10 * 60_000;
 
 /** A request this phone may approve. */
 interface Request {

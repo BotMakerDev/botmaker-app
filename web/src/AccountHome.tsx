@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { AuthBackend, Provider } from "./account";
-import { ACCOUNT_PCS_KEY, accountPcs, type AccountSocket, type PcEntry } from "./accountSocket";
+import { ACCOUNT_PCS_KEY, JOIN_TTL_MS, accountPcs, type AccountSocket, type PcEntry } from "./accountSocket";
 import { loadConnections, removeConnection } from "./config";
 import { forgetRelayPush } from "./push";
 import { RelaySocket } from "./relaySocket";
@@ -48,6 +48,15 @@ function runs(endpoint: Endpoint, signal: AbortSignal): Promise<string[]> {
   });
 }
 
+function saved(pc: PcEntry) {
+  return loadConnections().find(c => c.endpoint.relay?.pcId === pc.pcId)?.endpoint;
+}
+
+/** Whether a join asked at `at` may still be answered. */
+function waiting(at: number | undefined) {
+  return at !== undefined && Date.now() - at < JOIN_TTL_MS;
+}
+
 interface Props {
   socket: AccountSocket;
   onConnect: (endpoint: Endpoint) => void;
@@ -61,49 +70,73 @@ export function AccountHome({ socket, onConnect, probe = runs, visible = true }:
   const [pcs, list] = useState<PcEntry[]>([]);
   const [status, show] = useState<Record<string, string[]>>({});
   const [rejoin, mark] = useState<string[]>([]);
+  /** When this phone asked to join each PC; the PC opens by itself once it lets the phone in. */
+  const [asked, ask] = useState<Record<string, number>>({});
   const [error, report] = useState("");
   const active = useRef<AbortController>();
   const start = useRef<number>();
+  const now = useRef({ asked, onConnect });
+  now.current = { asked, onConnect };
+
   const refresh = useCallback(async () => {
     active.current?.abort();
     if (document.hidden || !visible) return;
     const { signal } = active.current = new AbortController();
-    try {
-      const next = await socket.pcs();
-      if (signal.aborted) return;
-      list(next);
-      report("");
-      show({});
-      for (const pc of next) {
-        const ep = saved(pc);
-        if (!ep || !pc.approved || !pc.online) continue;
-        probe(ep, signal).catch(() => ["Status unavailable"]).then(lines => {
-          if (!signal.aborted) show(old => ({ ...old, [pc.pcId]: lines }));
-        });
-      }
-    } catch { if (!signal.aborted) report("Could not refresh PCs."); }
-  }, [socket, probe, visible]);
+    // The list itself comes by the "pcs" event, which the relay also sends unasked when a PC joins or leaves.
+    try { await socket.pcs(); }
+    catch { if (!signal.aborted) report("Could not refresh PCs."); }
+  }, [socket, visible]);
 
   useEffect(() => {
+    const forget = (pcId: string) => ask(({ [pcId]: _, ...rest }) => rest);
+    const off = [
+      socket.on("pcs", next => {
+        active.current?.abort();
+        const { signal } = active.current = new AbortController();
+        list(next);
+        report("");
+        show({});
+        if (document.hidden || !visible) return;
+        for (const pc of next) {
+          const ep = saved(pc);
+          if (!ep || !pc.approved || !pc.online) continue;
+          probe(ep, signal).catch(() => ["Status unavailable"]).then(lines => {
+            if (!signal.aborted) show(old => ({ ...old, [pc.pcId]: lines }));
+          });
+        }
+      }),
+      socket.on("pairing", ({ pcId, endpoint }) => {
+        mark(ids => ids.filter(id => id !== pcId));
+        const open = visible && waiting(now.current.asked[pcId]);
+        forget(pcId);
+        if (open) now.current.onConnect(endpoint);
+        else void refresh();
+      }),
+      socket.on("joinRefused", ({ pcId }) => forget(pcId)),
+      // The relay lost the join half way: no answer will come, so it may be asked again.
+      socket.on("error", ({ of }) => { if (of === "join-reveal") ask({}); }),
+      socket.on("rejoinNeeded", ({ pcId }) => mark(ids => [...ids, pcId])),
+    ];
     void refresh();
     const timer = window.setInterval(refresh, 30000);
     document.addEventListener("visibilitychange", refresh);
-    const off = socket.on("pairing", ({ pcId }) => {
-      mark(ids => ids.filter(id => id !== pcId));
-      void refresh();
-    });
-    const retry = socket.on("rejoinNeeded", ({ pcId }) => mark(ids => [...ids, pcId]));
     return () => {
-      off();
-      retry();
+      off.forEach(f => f());
       active.current?.abort();
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [refresh, socket]);
+  }, [refresh, socket, probe, visible]);
 
-  function saved(pc: PcEntry) {
-    return loadConnections().find(c => c.endpoint.relay?.pcId === pc.pcId)?.endpoint;
+  async function join(pcId: string) {
+    ask(all => ({ ...all, [pcId]: Date.now() }));
+    report("");
+    window.scrollTo(0, 0); // the code to compare shows above the PCs
+    try { await socket.join(pcId); }
+    catch {
+      ask(({ [pcId]: _, ...rest }) => rest);
+      report("Could not ask this PC. Try again in a moment.");
+    }
   }
   return <section
     onTouchStart={e => { start.current = window.scrollY <= 0 ? e.touches[0].clientY : undefined; }}
@@ -121,8 +154,13 @@ export function AccountHome({ socket, onConnect, probe = runs, visible = true }:
         {pc.approved && ep && !retry ? <>
           {lines && (lines.length ? lines.map((line, i) => <div key={i}>{line}</div>) : <div className="muted">No active runs</div>)}
           <button className="primary" disabled={!pc.online} onClick={() => onConnect(ep)}>Open pilot</button>
-        </> : <button onClick={() => socket.join(pc.pcId).catch(() => report("Could not request access."))}>
-          {retry ? "Join again" : "Ask to join"}</button>}
+        </> : <>
+          {!pc.online ? <p className="muted small">Open Studio on this PC to join it from this phone.</p>
+            : !retry && <p className="muted small">New on this phone: you compare a code with the PC once.</p>}
+          {/* The relay passes a request on only as it is made: an offline PC would never hear it. */}
+          <button className="primary" disabled={!pc.online || waiting(asked[pc.pcId])}onClick={() => join(pc.pcId)}>
+            {waiting(asked[pc.pcId]) ? "Waiting for the PC…" : retry ? "Join again" : "Open pilot"}</button>
+        </>}
       </div>;
     })}
     <div className="row"><button onClick={refresh}>Refresh</button></div>

@@ -32,6 +32,7 @@ export function JoinScreen({ socket, pcs }: { socket: AccountSocket; pcs: PcEntr
       socket.on("joinRefused", e => { done(e); report("Join declined. You can ask again."); }),
       socket.on("revealMismatch", e => { drop(e); report("The code could not be verified. Request refused."); }),
       socket.on("error", e => {
+        if (e.of === "join-reveal" && e.requestId) drop({ requestId: e.requestId });
         if (["approve", "refuse", "join-open"].includes(e.of)) {
           set(all => all.map(p => !e.requestId || e.requestId === p.requestId ? { ...p, answered: false } : p));
         }
@@ -60,7 +61,7 @@ export function JoinScreen({ socket, pcs }: { socket: AccountSocket; pcs: PcEntr
         {p.code ? <>
           <output>{p.code}</output>
           <p>Continue only if both screens show this code.</p>
-        </> : !p.deviceName && <p>Open the request in Studio or on an approved phone.</p>}
+        </> : !p.deviceName && <p>Studio on that PC is asking about this phone. The code to compare comes here.</p>}
         {p.deviceName && <div className="row">
           {p.code ? <button onClick={() => answer(p, true)}>Approve</button> :
             <button onClick={() => socket.open(p.requestId).catch(() => report("Could not open request."))}>Compare codes</button>}

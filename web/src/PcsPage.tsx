@@ -84,11 +84,14 @@ export function PcsPage({ account, visible, onConnect }: Props) {
         </>
       )}
 
-      <h2>Add a PC</h2>
-      <p className="muted small">In BotMaker Studio open <b>Remote Pilot</b>, then scan its QR code. It needs no account.</p>
-      <button onClick={() => setScanning(true)}>Scan QR</button>
-      {error && <p role="alert">{error}</p>}
-      <AddressForm onConnect={onConnect} />
+      {/* Open where it is the only way in: a page with no sign-in. */}
+      <details open={!account.supported}>
+        <summary>{account.supported ? "Add a PC without the account" : "Add a PC"}</summary>
+        <p className="muted small">In BotMaker Studio open <b>Remote Pilot</b>, then scan its QR code.</p>
+        <button onClick={() => setScanning(true)}>Scan QR</button>
+        {error && <p role="alert">{error}</p>}
+        <AddressForm onConnect={onConnect} />
+      </details>
       {scanning && <QrScanner onResult={onScan} onCancel={() => setScanning(false)} />}
     </div>
   );

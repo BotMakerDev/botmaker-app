@@ -43,7 +43,9 @@ version number appears anywhere in this.
 
 With no PC shown, the app has three tabs (`web/src/Home.tsx`), in the website's look (`web/src/tokens.css`):
 
-- **My PCs**: the account's PCs with their runs, the PCs added without the account, and *Add a PC*.
+- **My PCs**: the account's PCs with their runs, and those added without the account. *Open pilot* on a PC new
+  to this phone asks to join it, shows the code to compare, and opens the pilot once the PC approves. The QR code and
+  the address are folded below.
 - **Gallery**: the bots of the public `catalog.json`. *Send to my PC* asks the relay to pass one to a PC of the account
   that is online; its core checks the bot against the signed catalog, and Studio asks before it opens it.
 - **Account**: sign in, the account's phones, sign out; the app's version and its privacy line.

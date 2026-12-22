@@ -16,8 +16,11 @@ Release only.
 ### Changed
 
 - **The website's look**: its colours and fonts, light or dark as the phone is set, and its mark as the app's icon.
-- **Three tabs**: *My PCs*, *Gallery* and *Account*. A request to join a PC shows on each of them. Typing a PC's address
-  is folded under *Add a PC*, and **‹** on the live screen comes back to the tabs.
+- **Three tabs**: *My PCs*, *Gallery* and *Account*. A request to join a PC shows on each of them. **‹** on the
+  live screen comes back to the tabs.
+- **Your account instead of the QR code**: a PC shows as soon as Studio signs in on it, and *Open pilot* is all there is
+  to press: the first time you compare a code with the PC, then its pilot opens by itself. The QR code and the address
+  are folded under *Add a PC without the account*.
 
 - **A run that waits on you has a page of its own**, *Your turn*: what to do, a field whose text is typed on the bot's
   screen, and that screen whole below it with Touch already on. The card it replaces lay over the field to fill. *Live*
