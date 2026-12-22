@@ -1,4 +1,5 @@
 import { loadConnections, removeConnection, upsertConnection, validEndpoint } from "./config";
+import { devAccounts } from "./devAccount";
 import { setDeviceFrameSource } from "./relaySocket";
 import {
   checkCode, commit, deviceKeys, deviceProof, fromBase64Url, isBase64UrlBytes, openSealed, publicRaw, rekeyAuthValid,
@@ -320,7 +321,7 @@ export function connectAccount(
   getIdToken: (forceRefresh: boolean) => Promise<string>,
   opts: AccountOptions = {},
 ): AccountSocket {
-  const url = opts.url ?? ACCOUNT_URL;
+  const url = opts.url ?? devAccounts?.url ?? ACCOUNT_URL;
   const relayAt = new URL(url);
   const secure = relayAt.protocol === "wss:";
   const relayHost = relayAt.hostname;

@@ -1,6 +1,7 @@
 import { Capacitor } from "@capacitor/core";
 import { FirebaseAuthentication } from "@capacitor-firebase/authentication";
 import { forgetDeviceId, forgetOwnJoins } from "./accountSocket";
+import { devAccounts, devBackend } from "./devAccount";
 import { setDeviceFrameSource } from "./relaySocket";
 import { forgetDeviceKeys, x25519Supported } from "./seal";
 
@@ -186,6 +187,7 @@ export function webBackend(config: WebConfig): AuthBackend {
 
 /** The sign-in this build can do: native in the app, the web SDK in a browser built with a key, else none. */
 export function authBackend(): AuthBackend | null {
+  if (devAccounts) return devBackend(devAccounts);
   if (Capacitor.isNativePlatform()) return nativeBackend();
   const apiKey = import.meta.env.VITE_FIREBASE_API_KEY;
   if (!apiKey) return null;

@@ -136,6 +136,10 @@ cd web && npm test                     # Vitest, jsdom — a few seconds, no dev
 
 The suites sit next to the code they cover. CI runs the typecheck and build only, so run them here.
 
+To try the app itself with no phone and no account, `tools/phone.mjs up` in the umbrella repo starts an emulated phone
+with live reload, paired with a test core, on a test relay whose test users sign in with one tap (`devAccount.ts`; no
+build has them).
+
 **The wire contract is checked from both ends.** `web/src/wire-golden.json` is a corpus of the messages
 the server can send, committed **byte-identically** here and in `botmaker-core`
 (`src/test/resources/pilot-wire/`). `wire.test.ts` feeds each one through the real `usePilot` and asserts what
