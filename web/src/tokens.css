@@ -1,0 +1,63 @@
+/*
+ * The website's two looks (botmakerdev.github.io/src/styles/tokens.css), as tokens: light is warm paper, ink and one
+ * orange with square corners, dark is charcoal and yellow with 4 px corners. The phone's own setting picks one. Every
+ * rule styles itself from these only; the picture of a run keeps its black.
+ */
+@import "@fontsource/fraunces/latin-700.css";
+@import "@fontsource/space-grotesk/latin-700.css";
+@import "@fontsource/ibm-plex-sans/latin-400.css";
+@import "@fontsource/ibm-plex-sans/latin-600.css";
+@import "@fontsource/ibm-plex-mono/latin-400.css";
+
+:root {
+  color-scheme: light;
+  --bg: #f3eee4;
+  --fg: #1d1b17;
+  --muted: #645e54;
+  --panel: #ffffff;
+  --line: #1d1b17;
+  --line-soft: #d8d0bf;
+  --soft: #e7e0d2;
+  --accent: #b4460a;
+  --on-accent: #ffffff;
+  --accent-text: #9c3d09;
+  --radius: 0px;
+  --font-head: "Fraunces", Georgia, serif;
+  --font-body: "IBM Plex Sans", system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+
+  /* The live screen's own, which the website has no use for. */
+  --sheet: rgba(243, 238, 228, 0.96);
+  --halt: #b3261e;
+  --amber: #8f5c12;
+  --running: #17884a;
+  --paused: #8f5c12;
+  --source: #2f4fb5;
+  --error: #b3261e;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --bg: #17181c;
+    --fg: #ebe9e3;
+    --muted: #a3a197;
+    --panel: #202127;
+    --line: #34353f;
+    --line-soft: #2a2b33;
+    --soft: #26272e;
+    --accent: #ffd23f;
+    --on-accent: #17181c;
+    --accent-text: #ffd23f;
+    --radius: 4px;
+    --font-head: "Space Grotesk", system-ui, sans-serif;
+
+    --sheet: rgba(23, 24, 28, 0.95);
+    --halt: #c0392b;
+    --amber: #b7791f;
+    --running: #2ecc71;
+    --paused: #f1c40f;
+    --source: #9fb4ff;
+    --error: #ff6b6b;
+  }
+}

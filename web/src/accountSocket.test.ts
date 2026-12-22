@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { ACCOUNT_PCS_KEY, DEVICE_ID_KEY, connectAccount, deviceFrame, type AccountSocket } from "./accountSocket";
+import {
+  ACCOUNT_PCS_KEY, DEVICE_ID_KEY, SEND_WAIT_MS, connectAccount, deviceFrame, type AccountSocket,
+} from "./accountSocket";
 import { loadConnections, parseUrl, upsertConnection } from "./config";
 import { deviceFrameSource, setDeviceFrameSource } from "./relaySocket";
 import {
@@ -824,6 +826,34 @@ describe("lists and account", () => {
     await until(() => sentOf(ws, "delete-account").length === 1);
     expect(sentOf(ws, "remove-device")).toEqual([{ type: "remove-device", v: 1, deviceId: OTHER_DEVICE }]);
     expect(sentOf(ws, "delete-account")).toEqual([{ type: "delete-account", v: 1 }]);
+  });
+
+  test("a send resolves with sent or the relay's reason, in order, and is no account error", async () => {
+    const { account, ws } = await connected();
+    const errors = vi.fn();
+    account.on("error", errors);
+    const first = account.send(PC_ID, "Someone/Farm");
+    const second = account.send(PC_ID, "Someone/Farm");
+    await until(() => sentOf(ws, "send").length === 2);
+    expect(sentOf(ws, "send")[0]).toEqual({ type: "send", v: 1, pcId: PC_ID, repo: "Someone/Farm" });
+    relay(ws, { type: "sent", pcId: PC_ID });
+    relay(ws, { type: "error", of: "send", reason: "busy" });
+    expect(await first).toBe("sent");
+    expect(await second).toBe("busy");
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  test("a send given up on keeps its place: its late answer is not the next one's", async () => {
+    const { account, ws } = await connected();
+    vi.useFakeTimers();
+    const lost = account.send(PC_ID, "Someone/Farm");
+    const refused = expect(lost).rejects.toThrow();
+    vi.advanceTimersByTime(SEND_WAIT_MS);
+    await refused;
+    const next = account.send(PC_ID, "Someone/Farm");
+    relay(ws, { type: "sent", pcId: PC_ID });
+    relay(ws, { type: "error", of: "send", reason: "offline" });
+    expect(await next).toBe("offline");
   });
 
   test("a close rejects what waits, and is said", async () => {

@@ -36,7 +36,7 @@ describe("the app runs its bundled code, never the relay's page", () => {
   });
 
   test("the privacy line says what the relay and Google learn, and the browser caveat stays separate", async () => {
-    const { PRIVACY_RELAY, PRIVACY_BROWSER } = await import("./ConnectScreen");
+    const { PRIVACY_RELAY, PRIVACY_BROWSER } = await import("./privacy");
     for (const said of ["IP addresses", "when", "how much data", "Google", "woken"]) {
       expect(PRIVACY_RELAY).toContain(said);
     }
@@ -45,7 +45,7 @@ describe("the app runs its bundled code, never the relay's page", () => {
   });
 
   test("forgetting a relay PC says what the phone keeps, and for how long", async () => {
-    const { FORGET_KEEPS } = await import("./ConnectScreen");
+    const { FORGET_KEEPS } = await import("./privacy");
     expect(FORGET_KEEPS).toBe(
       "Until the relay confirms, this phone keeps what it needs to stop notifications (at most 7 days).");
   });

@@ -54,7 +54,7 @@ export function JoinScreen({ socket, pcs }: { socket: AccountSocket; pcs: PcEntr
   return <>
     {message && <p role="status">{message}</p>}
     {prompts.filter(p => !p.answered).map(p => (
-      <section className="join" key={p.requestId}>
+      <section className="box join" key={p.requestId}>
         <strong>{p.deviceName ? p.deviceName + " wants to join " : "Joining "}
           {pcs.find(pc => pc.pcId === p.pcId)?.name ?? p.pcId}</strong>
         {p.code ? <>

@@ -8,7 +8,16 @@ Release only.
 
 ## [Unreleased]
 
+### Added
+
+- **The gallery**: every bot of the BotMaker catalog, with a search. *Send to my PC* sends one to a PC of your account
+  that is online, where Studio asks before it opens the bot.
+
 ### Changed
+
+- **The website's look**: its colours and fonts, light or dark as the phone is set, and its mark as the app's icon.
+- **Three tabs**: *My PCs*, *Gallery* and *Account*. A request to join a PC shows on each of them. Typing a PC's address
+  is folded under *Add a PC*, and **‹** on the live screen comes back to the tabs.
 
 - **A run that waits on you has a page of its own**, *Your turn*: what to do, a field whose text is typed on the bot's
   screen, and that screen whole below it with Touch already on. The card it replaces lay over the field to fill. *Live*

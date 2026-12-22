@@ -2,14 +2,18 @@ package com.botmakerhub.app;
 
 import android.Manifest;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.view.Window;
 import android.view.WindowManager;
 import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 
 import com.getcapacitor.BridgeActivity;
 
@@ -57,5 +61,23 @@ public class MainActivity extends BridgeActivity {
                 != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.CAMERA}, REQ_CAMERA);
         }
+    }
+
+    /**
+     * The phone changed between light and dark while the app is open. The manifest keeps the activity, so that the
+     * live connection stays, and the theme's bar colours are read only at its creation: set them again here.
+     */
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        Window window = getWindow();
+        window.setBackgroundDrawableResource(R.color.app_background);
+        window.setStatusBarColor(ContextCompat.getColor(this, R.color.app_status));
+        window.setNavigationBarColor(ContextCompat.getColor(this, R.color.app_navigation));
+        boolean light = getResources().getBoolean(R.bool.light_look);
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(window, window.getDecorView());
+        bars.setAppearanceLightStatusBars(light);
+        // As in the theme: before Android 8.1 the navigation bar is dark in both looks (values/look.xml).
+        bars.setAppearanceLightNavigationBars(light && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1);
     }
 }

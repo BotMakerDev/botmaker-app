@@ -1,61 +1,23 @@
-:root {
-  color-scheme: dark;
-  --bg: #0f1115;
-  --panel: #151821;
-  --border: #23262d;
-  --text: #e8eaed;
-  --muted: #8b93a1;
-  --accent: #2f6fed;
-  --button: #222634;
-  --button-border: #2c3140;
-  --button-active: #2b3040;
-  --field: #0c0e12;
-  --sheet: rgba(15, 17, 21, 0.94);
-  --halt: #c0392b;
-  --amber: #b7791f;
-  --running: #2ecc71;
-  --paused: #f1c40f;
-  --source: #9fb4ff;
-  --error: #ff6b6b;
-}
-
-@media (prefers-color-scheme: light) {
-  :root {
-    color-scheme: light;
-    --bg: #f6f7f9;
-    --panel: #ffffff;
-    --border: #d9dde3;
-    --text: #171a20;
-    --muted: #5b6372;
-    --button: #eceef3;
-    --button-border: #d3d7df;
-    --button-active: #dfe2e9;
-    --field: #ffffff;
-    --sheet: rgba(250, 251, 252, 0.95);
-    --running: #17884a;
-    --paused: #a8740a;
-    --amber: #8f5c12;
-    --source: #2f4fb5;
-    --error: #c0261b;
-  }
-}
+@import "./tokens.css";
+@import "./home.css";
 
 * { box-sizing: border-box; }
+button, input { font-family: inherit; }
 
 html, body, #root {
   margin: 0;
   height: 100%;
 }
 
-/* Dark on the root too, so the display-cutout / safe-area gutters in landscape are never bare white. */
+/* The look's own on the root too, so the display-cutout / safe-area gutters in landscape are never bare white. */
 html {
   background: var(--bg);
 }
 
 body {
   background: var(--bg);
-  color: var(--text);
-  font: 15px/1.4 system-ui, -apple-system, sans-serif;
+  color: var(--fg);
+  font: 15px/1.4 var(--font-body);
   overscroll-behavior: none;
 }
 
@@ -84,10 +46,22 @@ body {
   padding-left: max(14px, env(safe-area-inset-left));
   padding-right: max(8px, env(safe-area-inset-right));
   background: var(--panel);
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   /* A sideways swipe is this line's own; an up or down one stays the system's. */
   touch-action: pan-y;
   user-select: none;
+}
+.status-line .home-back {
+  flex: none;
+  width: 40px;
+  min-height: 44px;
+  margin: 0 -8px 0 -12px;
+  border: none;
+  background: none;
+  color: var(--fg);
+  font-size: 26px;
+  line-height: 1;
+  cursor: pointer;
 }
 .status-line .state { display: flex; align-items: center; gap: 6px; font-size: 13px; }
 .dot {
@@ -114,10 +88,10 @@ body {
 .status-line .actions button {
   min-width: 44px;
   min-height: 44px;
-  border-radius: 999px;
-  border: 1px solid var(--button-border);
-  background: var(--button);
-  color: var(--text);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
   font: inherit;
   white-space: nowrap;
   cursor: pointer;
@@ -133,8 +107,8 @@ body {
   flex-direction: column;
   min-width: 190px;
   padding: 4px;
-  border-radius: 10px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
   background: var(--panel);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
 }
@@ -143,13 +117,13 @@ body {
   padding: 0 14px;
   text-align: left;
   border: none;
-  border-radius: 8px;
+  border-radius: var(--radius);
   background: none;
-  color: var(--text);
+  color: var(--fg);
   font: inherit;
   cursor: pointer;
 }
-.menu button.on { background: var(--button); }
+.menu button.on { background: var(--soft); }
 
 .stage {
   flex: 1;
@@ -232,7 +206,7 @@ body {
   gap: 6px;
   padding: 8px;
   background: var(--sheet);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 .keyboard-row {
   display: flex;
@@ -246,20 +220,20 @@ body {
   min-width: 0;
   padding: 8px 10px;
   font-size: 16px; /* below 16px a phone zooms the page on focus */
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
   background: var(--panel);
-  color: var(--text);
+  color: var(--fg);
 }
 .keyboard-row button {
   flex: none;
   padding: 8px 12px;
-  font-family: ui-monospace, Menlo, monospace;
+  font-family: var(--font-mono);
   font-size: 14px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
   background: var(--panel);
-  color: var(--text);
+  color: var(--fg);
 }
 .notice {
   position: absolute;
@@ -268,11 +242,11 @@ body {
   transform: translateX(-50%);
   max-width: calc(100% - 32px);
   padding: 8px 12px;
-  border-radius: 8px;
+  border-radius: var(--radius);
   font-size: 13px;
   background: var(--sheet);
   border: 1px solid var(--accent);
-  color: var(--text);
+  color: var(--fg);
   pointer-events: none;
 }
 .controls {
@@ -283,7 +257,7 @@ body {
   padding-left: max(14px, env(safe-area-inset-left));
   padding-right: max(14px, env(safe-area-inset-right));
   background: var(--panel);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 
 /* Shown over the stage whenever the socket isn't live, so a dead connection is one tap from switching. */
@@ -299,13 +273,13 @@ body {
   text-align: center;
   background: var(--sheet);
 }
-.reconnect-overlay p { margin: 0; color: var(--text); }
+.reconnect-overlay p { margin: 0; color: var(--fg); }
 .reconnect-overlay .reach-steps {
   margin: 0;
   padding-left: 20px;
   max-width: 420px;
   text-align: left;
-  color: var(--text);
+  color: var(--fg);
   font-size: 14px;
   line-height: 1.35;
   display: flex;
@@ -315,7 +289,7 @@ body {
 .reconnect-overlay .switch {
   padding: 12px 22px;
   font-size: 15px;
-  border-radius: 10px;
+  border-radius: var(--radius);
   border: 1px solid var(--accent);
   background: var(--accent);
   color: #fff;
@@ -326,15 +300,15 @@ body {
   min-height: 48px;
   padding: 10px 8px;
   font-size: 15px;
-  border-radius: 10px;
-  border: 1px solid var(--button-border);
-  background: var(--button);
-  color: var(--text);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
   cursor: pointer;
 }
-.controls button:active { background: var(--button-active); }
+.controls button:active { background: var(--soft); }
 .controls button:disabled { opacity: 0.4; cursor: default; }
-.controls button.go { background: var(--accent); border-color: var(--accent); color: #fff; }
+.controls button.go { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .controls button.halt { background: var(--halt); border-color: var(--halt); color: #fff; }
 .controls button.touch-toggle.on { background: var(--amber); border-color: var(--amber); color: #fff; }
 
@@ -347,7 +321,7 @@ body {
   }
   /* The line's parts take their own places in the rail; its name and swipe stay in portrait. */
   .status-line { display: contents; }
-  .status-line .name, .status-line .pill-word { display: none; }
+  .status-line .home-back, .status-line .name, .status-line .pill-word { display: none; }
   .status-line .state, .status-line .actions, .controls {
     grid-column: 2;
     flex-direction: column;
@@ -401,7 +375,7 @@ body {
   height: 44px;
   border: none;
   background: none;
-  color: var(--text);
+  color: var(--fg);
   font-size: 18px;
   cursor: pointer;
 }
@@ -414,10 +388,10 @@ body {
   gap: 6px;
   min-width: 0;
   padding: 6px;
-  border-radius: 10px;
-  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  border: 2px solid var(--line-soft);
   background: var(--panel);
-  color: var(--text);
+  color: var(--fg);
   font: inherit;
   font-size: 13px;
   text-align: left;
@@ -431,7 +405,7 @@ body {
   width: 100%;
   aspect-ratio: 16 / 9;
   overflow: hidden;
-  border-radius: 6px;
+  border-radius: var(--radius);
   background: #000;
 }
 .tile .picture img, .tile .picture canvas { width: 100%; height: 100%; object-fit: contain; }
@@ -449,7 +423,7 @@ body {
   text-overflow: ellipsis;
 }
 .card.waits .wait-headline { color: var(--amber); font-weight: 600; }
-.card-picture { max-width: 100%; max-height: 48px; align-self: flex-start; border-radius: 6px; background: #000; }
+.card-picture { max-width: 100%; max-height: 48px; align-self: flex-start; border-radius: var(--radius); background: #000; }
 
 /* --- Your turn: the page of a run that waits on you, over the bot's screen and never on it --- */
 .turn {
@@ -457,7 +431,7 @@ body {
   max-height: 60%;
   overflow-y: auto;
   padding: max(10px, env(safe-area-inset-top)) 16px 12px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
   background: var(--bg);
 }
 .turn-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
@@ -467,13 +441,13 @@ body {
   padding: 0 8px;
   border: none;
   background: none;
-  color: var(--text);
+  color: var(--fg);
   font: inherit;
   font-weight: 600;
 }
 .turn-bot { color: var(--muted); font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .turn h1 { margin: 4px 0 8px; font-size: 20px; line-height: 1.25; }
-.turn-picture { display: block; max-width: 100%; max-height: 22vh; border-radius: 6px; background: #000; }
+.turn-picture { display: block; max-width: 100%; max-height: 22vh; border-radius: var(--radius); background: #000; }
 .turn-facts, .turn-touch { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
 .turn-touch { color: var(--amber); font-weight: 600; }
 .turn-bar {
@@ -488,9 +462,9 @@ body {
   align-items: center;
   padding: 0 12px;
   border: 2px solid var(--amber);
-  border-radius: 10px;
+  border-radius: var(--radius);
   background: var(--sheet);
-  color: var(--text);
+  color: var(--fg);
   font: inherit;
   text-align: left;
 }
@@ -500,27 +474,27 @@ body {
 .answer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
 .answer .ask-prompt { flex-basis: 100%; margin: 0; font-weight: 600; }
 .answer small { flex-basis: 100%; color: var(--muted); }
-.answer button.main { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.answer button.main { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 @media (orientation: landscape) {
   .screen.with-turn { display: flex; flex-direction: row; }
-  .screen.with-turn .turn { width: 45%; max-height: none; border-bottom: none; border-right: 1px solid var(--border); }
+  .screen.with-turn .turn { width: 45%; max-height: none; border-bottom: none; border-right: 1px solid var(--line); }
 }
 .answer input {
   flex: 1;
   min-width: 0;
   padding: 8px;
-  border-radius: 6px;
-  border: 1px solid var(--button-border);
-  background: var(--field);
-  color: var(--text);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--fg);
   font: inherit;
 }
 .answer button {
   padding: 8px 14px;
-  border-radius: 6px;
+  border-radius: var(--radius);
   border: 1px solid var(--amber);
-  background: var(--button);
-  color: var(--text);
+  background: var(--panel);
+  color: var(--fg);
   font: inherit;
 }
 .answer button:disabled { opacity: 0.5; }
@@ -535,7 +509,7 @@ body {
   display: flex;
   flex-direction: column;
   background: var(--sheet);
-  border-top: 1px solid var(--border);
+  border-top: 1px solid var(--line);
 }
 .log-bar {
   display: flex;
@@ -543,33 +517,33 @@ body {
   align-items: center;
   gap: 6px;
   padding: 8px 10px;
-  border-bottom: 1px solid var(--border);
+  border-bottom: 1px solid var(--line);
 }
 .log-bar button {
   padding: 5px 10px;
   font-size: 12px;
-  border-radius: 999px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
   background: var(--panel);
-  color: var(--text);
+  color: var(--fg);
   cursor: pointer;
 }
-.log-bar .log-level.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.log-bar .log-level.on { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .log-search {
   flex: 1;
   min-width: 80px;
   padding: 5px 8px;
   font-size: 13px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  border: 1px solid var(--line);
   background: var(--bg);
-  color: var(--text);
+  color: var(--fg);
 }
 .log-lines {
   flex: 1;
   overflow-y: auto;
   padding: 6px 10px;
-  font: 12px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font: 12px/1.45 var(--font-mono);
 }
 .log-line { display: flex; gap: 6px; flex-wrap: wrap; }
 .log-time { color: var(--muted); }
@@ -589,121 +563,26 @@ body {
   padding: 10px 14px;
   padding-top: max(10px, env(safe-area-inset-top));
   background: var(--accent);
-  color: #fff;
+  color: var(--on-accent);
   font-size: 14px;
 }
 .update-banner span { flex: 1; }
 .update-banner .update-get {
-  color: #fff;
+  color: inherit;
   font-weight: 700;
   text-decoration: underline;
 }
 .update-banner .update-x {
   background: none;
   border: none;
-  color: #fff;
+  color: inherit;
   font-size: 16px;
   cursor: pointer;
   opacity: 0.85;
 }
 
-/* --- Connect screen --- */
-.connect {
-  max-width: 460px;
-  margin: 0 auto;
-  padding: 32px 20px;
-  padding-top: max(32px, env(safe-area-inset-top));
-  padding-left: max(20px, env(safe-area-inset-left));
-  padding-right: max(20px, env(safe-area-inset-right));
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.account { overflow-wrap: anywhere; }
-.account h2 { font-size: 19px; margin: 0 auto 0 0; }
-.account .row { align-items: center; flex-wrap: wrap; margin: 10px 0; }
-.account button {
-  padding: 10px 14px;
-  min-height: 44px;
-  background: var(--button);
-  border: 1px solid var(--button-border);
-  border-radius: 10px;
-  color: var(--text);
-  font: inherit;
-}
-.account button:disabled { opacity: .55; }
-.account button:active { background: var(--button-active); }
-.account .danger { color: var(--error); }
-.account .online { color: var(--running); }
-.pc-row, .join { background: var(--panel); padding: 14px; border-radius: 12px; margin: 8px 0; }
-.pc-row > button { display: block; width: 100%; margin-top: 10px; }
-.join { border: 1px solid var(--accent); }
-.join output { display: block; text-align: center; font: bold 30px monospace; letter-spacing: .15em; padding: 12px; }
-.connect a.privacy { color: var(--source); }
-
-/* --- Recent connections --- */
-.recent { display: flex; flex-direction: column; gap: 6px; margin-bottom: 6px; }
-.recent-row { display: flex; gap: 8px; align-items: stretch; }
-.recent-connect {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 2px;
-  padding: 10px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text);
-  cursor: pointer;
-  text-align: left;
-}
-.recent-connect:active { background: var(--button-active); }
-.recent-label { font-size: 15px; font-weight: 600; word-break: break-all; }
-.recent-meta { font-size: 12px; color: var(--muted); }
-.recent-x {
-  width: 44px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--muted);
-  font-size: 15px;
-  cursor: pointer;
-}
-
-/* The privacy line under the about footer. */
-.privacy {
-  margin-top: 10px;
-  font-size: 12px;
-  line-height: 1.45;
-}
-
-/* --- About / update footer --- */
-.about {
-  margin-top: 20px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border);
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
-  font-size: 13px;
-  color: var(--muted);
-}
-.about .check-update {
-  padding: 6px 12px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--panel);
-  color: var(--text);
-  cursor: pointer;
-}
-.about .check-update:disabled { opacity: 0.5; cursor: default; }
-.about-note { color: var(--muted); }
-.about-note.update { color: var(--running); font-weight: 600; text-decoration: underline; }
 /* Inside the APK the update action is a button (UpdateLink installs in place); it reads as the link it was. */
-button.update-get, button.about-note.update {
+button.update-get {
   background: none;
   border: none;
   padding: 0;
@@ -711,40 +590,11 @@ button.update-get, button.about-note.update {
   cursor: pointer;
 }
 .update-error { flex-basis: 100%; font-size: 12px; }
-.about .update-error { color: var(--error); }
-.connect h1 { margin: 0; }
-.connect .muted { color: var(--muted); margin: 0 0 12px; }
-.connect label { font-size: 13px; color: var(--muted); margin-top: 8px; }
-.connect label.check { display: flex; align-items: center; gap: 8px; color: var(--text); }
-.connect input[type="text"], .connect input:not([type]) {
-  width: 100%;
-}
-.connect input {
-  padding: 12px;
-  font-size: 15px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--field);
-  color: var(--text);
-}
-.connect .row { display: flex; gap: 10px; }
-.connect .row .grow { flex: 1; }
-.connect .row .port { width: 110px; }
-.connect .error { color: #e74c3c; }
-.connect .scan {
-  margin-top: 4px;
-  padding: 14px;
-  font-size: 16px;
-  border-radius: 10px;
-  border: 1px solid var(--accent);
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
-}
 
-/* --- QR scanner (fullscreen camera) --- */
+/* --- QR scanner (fullscreen camera, over the tabs) --- */
 .scanner {
   position: fixed;
+  z-index: 6;
   inset: 0;
   background: #000;
   display: flex;
@@ -776,24 +626,12 @@ button.update-get, button.about-note.update {
   color: #fff;
   text-shadow: 0 1px 3px #000;
 }
-.scanner-cancel {
+.scanner button.scanner-cancel {
   position: absolute;
   bottom: max(24px, env(safe-area-inset-bottom));
   padding: 12px 28px;
   font-size: 16px;
-  border-radius: 10px;
   border: 1px solid #444;
   background: rgba(20, 20, 20, 0.85);
   color: #fff;
-  cursor: pointer;
-}
-.connect .go {
-  margin-top: 16px;
-  padding: 14px;
-  font-size: 16px;
-  border-radius: 10px;
-  border: none;
-  background: var(--accent);
-  color: #fff;
-  cursor: pointer;
 }

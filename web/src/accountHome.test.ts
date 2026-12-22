@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { AccountHome, clearAccountPairings, requestDeletion } from "./AccountHome";
 import { ACCOUNT_PCS_KEY, type AccountSocket } from "./accountSocket";
 import { loadConnections, parseUrl, upsertConnection } from "./config";
+import { JoinScreen } from "./JoinScreen";
 import type { AuthBackend } from "./account";
 
 const pcId = "mfrggzdfmztwq2lknnwg23tpob";
@@ -29,9 +30,10 @@ beforeEach(async () => {
   localStorage.clear();
   upsertConnection(ep);
   root = createRoot(host);
-  await act(async () => root.render(createElement(AccountHome, {
-    socket, onConnect: vi.fn(), onDevices: vi.fn(), probe,
-  })));
+  await act(async () => root.render([
+    createElement(AccountHome, { key: "pcs", socket, onConnect: vi.fn(), probe }),
+    createElement(JoinScreen, { key: "joins", socket, pcs: [] }),
+  ]));
 });
 afterEach(() => {
   act(() => root.unmount());

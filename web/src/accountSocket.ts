@@ -14,7 +14,8 @@ import type { Endpoint } from "./types";
  *  2. The device: `register-device{publicKey, name}` the first time, `hello-device{deviceId}` after. The relay answers
  *     `device-challenge{ePub, nonce}`; the phone answers `device-proof{deviceId, mac}` (seal.deviceProof; the id is ""
  *     while registering), and a new device gets `device{deviceId}`. Device-scoped messages wait for the proof.
- *  3. `pcs` -> `pcs{list}`, `devices` -> `devices{list}`, `remove-device{deviceId}`, `delete-account`.
+ *  3. `pcs` -> `pcs{list}`, `devices` -> `devices{list}`, `remove-device{deviceId}`, `delete-account`, and
+ *     `send{pcId, repo}` (a catalog bot for Studio on that PC) -> `sent{pcId}` or `error{of:"send", reason}`.
  *  4. Joining, commit then reveal. The joiner sends `join{pcId, commit}` for a fresh salt, gets `join-pending`, takes
  *     ONE `join-nonce` per request (a later one is ignored), sends `join-reveal{requestId, salt}` and shows the code.
  *     An approved phone gets `join-request{…, publicKey, commit}`; it sends `join-open{requestId, nonce}` before any
@@ -41,6 +42,8 @@ export const DEVICE_ID_KEY = "botpilot.deviceId";
 export const ACCOUNT_PCS_KEY = "botpilot.accountPcs";
 /** A fresh ID token this often (they last an hour; the relay closes 5 minutes after the last one expires). */
 export const TOKEN_EVERY_MS = 50 * 60_000;
+/** How long a send waits for the relay's answer. */
+export const SEND_WAIT_MS = 15_000;
 
 const ID = /^[a-z2-7]{26}$/;
 const DEVICE_NAME_MAX = 64;
@@ -115,6 +118,8 @@ export interface AccountSocket {
   /** Refuses a request (opening it first if needed: the relay takes answers only from the opener). */
   refuse(requestId: string): Promise<void>;
   devices(): Promise<DeviceEntry[]>;
+  /** Sends the catalog bot `repo` to `pcId`: `sent`, or the relay's reason. Rejects when no answer came. */
+  send(pcId: string, repo: string): Promise<string>;
   removeDevice(deviceId: string): void;
   deleteAccount(freshToken?: string): void;
   on<K extends keyof AccountEvents>(event: K, fn: Listener<AccountEvents[K]>): () => void;
@@ -345,6 +350,8 @@ export function connectAccount(
   const queue: { type: string; text: string }[] = [];
   const pcsWaiting: { resolve: (l: PcEntry[]) => void; reject: (e: Error) => void }[] = [];
   const devicesWaiting: { resolve: (l: DeviceEntry[]) => void; reject: (e: Error) => void }[] = [];
+  /** Sends not answered yet, oldest first: the relay answers one socket's messages in order. */
+  const sendsWaiting: { resolve: (answer: string) => void; reject: (e: Error) => void }[] = [];
   const joins: OwnJoin[] = [];
   const requests = new Map<string, Request>();
 
@@ -377,6 +384,7 @@ export function connectAccount(
     const gone = new Error(reason || "account socket closed");
     for (const w of pcsWaiting.splice(0)) w.reject(gone);
     for (const w of devicesWaiting.splice(0)) w.reject(gone);
+    for (const w of sendsWaiting.splice(0)) w.reject(gone);
     for (const j of joins.splice(0)) if (!j.requestId) j.reject(gone);
     requests.clear();
     if (reason === "Device removed") {
@@ -472,6 +480,9 @@ export function connectAccount(
           for (const w of devicesWaiting.splice(0)) w.resolve(list);
           emit("devices", list);
         }
+        return;
+      case "sent":
+        sendsWaiting.shift()?.resolve("sent");
         return;
       case "join-pending":
         return joinPending(m);
@@ -647,6 +658,10 @@ export function connectAccount(
       case "devices":
         for (const w of devicesWaiting.splice(0)) w.reject(new Error(e.reason));
         break;
+      case "send":
+        // An answer, not a failure of the account: whoever sent says it.
+        sendsWaiting.shift()?.resolve(e.reason);
+        return;
       case "join": {
         const i = joins.findIndex((x) => x.requestId === null);
         if (i >= 0) joins.splice(i, 1)[0].reject(new Error(e.reason));
@@ -762,6 +777,18 @@ export function connectAccount(
         if (closed) return reject(new Error("account socket closed"));
         devicesWaiting.push({ resolve, reject });
         write("devices");
+      });
+    },
+    send(pcId: string, repo: string) {
+      return new Promise<string>((resolve, reject) => {
+        if (closed) return reject(new Error("account socket closed"));
+        // A send given up on keeps its place in the queue, so a late answer never settles the next one.
+        const late = setTimeout(() => reject(new Error("no answer")), SEND_WAIT_MS);
+        sendsWaiting.push({
+          resolve: (answer) => { clearTimeout(late); resolve(answer); },
+          reject: (e) => { clearTimeout(late); reject(e); },
+        });
+        write("send", { pcId, repo });
       });
     },
     removeDevice(id: string) {

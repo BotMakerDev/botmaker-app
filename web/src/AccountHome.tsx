@@ -4,7 +4,6 @@ import { ACCOUNT_PCS_KEY, accountPcs, type AccountSocket, type PcEntry } from ".
 import { loadConnections, removeConnection } from "./config";
 import { forgetRelayPush } from "./push";
 import { RelaySocket } from "./relaySocket";
-import { JoinScreen } from "./JoinScreen";
 import type { Endpoint, RunEntry } from "./types";
 
 export function clearAccountPairings() {
@@ -51,13 +50,14 @@ function runs(endpoint: Endpoint, signal: AbortSignal): Promise<string[]> {
 
 interface Props {
   socket: AccountSocket;
-  onDevices: () => void;
   onConnect: (endpoint: Endpoint) => void;
   probe?: typeof runs;
+  /** Whether its tab is open: another tab's PCs are not asked for. */
   visible?: boolean;
 }
 
-export function AccountHome({ socket, onDevices, onConnect, probe = runs, visible = true }: Props) {
+/** The account's PCs, each with its runs and the way in. */
+export function AccountHome({ socket, onConnect, probe = runs, visible = true }: Props) {
   const [pcs, list] = useState<PcEntry[]>([]);
   const [status, show] = useState<Record<string, string[]>>({});
   const [rejoin, mark] = useState<string[]>([]);
@@ -105,27 +105,26 @@ export function AccountHome({ socket, onDevices, onConnect, probe = runs, visibl
   function saved(pc: PcEntry) {
     return loadConnections().find(c => c.endpoint.relay?.pcId === pc.pcId)?.endpoint;
   }
-  return <section className="account" hidden={!visible}
+  return <section
     onTouchStart={e => { start.current = window.scrollY <= 0 ? e.touches[0].clientY : undefined; }}
     onTouchEnd={e => { if (start.current !== undefined && e.changedTouches[0].clientY - start.current > 75) void refresh(); }}>
-    <div className="row"><h2>My PCs</h2><button onClick={refresh}>Refresh</button>
-      <button onClick={onDevices}>Devices</button></div>
-    <JoinScreen socket={socket} pcs={pcs} />
     {error && <p role="alert">{error}</p>}
-    {!pcs.length && <p className="muted">Sign in to Remote Pilot in Studio to add a PC.</p>}
+    {!pcs.length && <p className="muted">No PC yet. In Studio on your PC, sign in to the same account.</p>}
     {pcs.map(pc => {
       const ep = saved(pc);
       const lines = status[pc.pcId];
       const retry = rejoin.includes(pc.pcId);
-      return <div key={pc.pcId} className="pc-row">
-        <strong>{pc.name}</strong> <span className={pc.online ? "online" : "muted"}>{pc.online ? "Online" : "Offline"}</span>
+      return <div key={pc.pcId} className="box">
+        <div className="head"><strong>{pc.name || "Unnamed PC"}</strong>
+          {" "}<span className={pc.online ? "online" : ""}>{pc.online ? "● Online" : "Offline"}</span></div>
         {retry && <p>Pairing changed. Join again to reconnect.</p>}
         {pc.approved && ep && !retry ? <>
-          {lines && (lines.length ? lines.map((line, i) => <div key={i}>{line}</div>) : <div>No active runs</div>)}
-          <button disabled={!pc.online} onClick={() => onConnect(ep)}>Connect</button>
+          {lines && (lines.length ? lines.map((line, i) => <div key={i}>{line}</div>) : <div className="muted">No active runs</div>)}
+          <button className="primary" disabled={!pc.online} onClick={() => onConnect(ep)}>Open pilot</button>
         </> : <button onClick={() => socket.join(pc.pcId).catch(() => report("Could not request access."))}>
           {retry ? "Join again" : "Ask to join"}</button>}
       </div>;
     })}
+    <div className="row"><button onClick={refresh}>Refresh</button></div>
   </section>;
 }

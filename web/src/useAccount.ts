@@ -1,9 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { accountsNotice, authBackend, signIn, signOut, type Provider } from "./account";
-import { connectAccount, type AccountSocket } from "./accountSocket";
-import { AccountHome, clearAccountPairings, requestDeletion } from "./AccountHome";
-import { DevicesScreen } from "./DevicesScreen";
-import type { Endpoint } from "./types";
+import { connectAccount, type AccountSocket, type PcEntry } from "./accountSocket";
+import { clearAccountPairings, requestDeletion } from "./AccountHome";
 
 const auth = authBackend();
 const SESSION = "botpilot.accountSession";
@@ -16,18 +14,40 @@ function stored(): Session | null {
   } catch { return null; }
 }
 
-export function AccountPanel({ onConnect, changed }: { onConnect: (ep: Endpoint) => void; changed: () => void }) {
+/** The BotMaker account as every tab sees it. */
+export interface Account {
+  /** False where this build has no sign-in at all: a browser page without Firebase's config. */
+  supported: boolean;
+  /** Why this phone cannot use an account, in place of the sign-in buttons. */
+  notice: string | null;
+  session: Session | null;
+  /** What Firebase calls the signed-in user, once asked. */
+  name: string | null;
+  /** Null until the relay knows this phone, and while the connection is down. */
+  socket: AccountSocket | null;
+  /** The account's PCs, from the relay's last answer. */
+  pcs: PcEntry[];
+  /** Counts what may have changed this phone's saved pairings, for a page that lists them. */
+  pairings: number;
+  message: string;
+  busy: boolean;
+  login(provider: Provider): Promise<void>;
+  /** Signs out, or deletes the account when `remove`. */
+  leave(remove: boolean): Promise<void>;
+}
+
+export function useAccount(): Account {
   const [session, setSession] = useState<Session | null>(null);
+  const [name, setName] = useState<string | null>(null);
   const [socket, setSocket] = useState<AccountSocket | null>(null);
-  const [devices, showDevices] = useState(false);
+  const [pcs, setPcs] = useState<PcEntry[]>([]);
+  const [pairings, changed] = useState(0);
   const [notice, setNotice] = useState<string | null>(null);
   const [message, report] = useState("");
   const [busy, wait] = useState(true);
   const [attempt, retry] = useState(0);
   const deleting = useRef(false);
   const pending = useRef(false);
-  const onChange = useRef(changed);
-  onChange.current = changed;
 
   async function cleanup(message: string) {
     pending.current = deleting.current = false;
@@ -36,8 +56,8 @@ export function AccountPanel({ onConnect, changed }: { onConnect: (ep: Endpoint)
     clearAccountPairings();
     setSession(null);
     setSocket(null);
-    showDevices(false);
-    onChange.current();
+    setPcs([]);
+    changed(n => n + 1);
     try { await signOut(auth!); }
     catch { message += " Could not finish Firebase sign-out."; }
     report(message);
@@ -61,13 +81,21 @@ export function AccountPanel({ onConnect, changed }: { onConnect: (ep: Endpoint)
   }, []);
 
   useEffect(() => {
+    setName(null);
+    if (!session) return;
+    let live = true;
+    auth?.currentName?.().then(said => { if (live) setName(said); }, () => undefined);
+    return () => { live = false; };
+  }, [session]);
+
+  useEffect(() => {
     if (!session || !auth) return;
     const client = connectAccount(force => auth.idToken(force));
     let live = true;
     let timer: number | undefined;
     client.on("device", () => { setSocket(client); report(""); });
-    client.on("pairing", () => onChange.current());
-    client.on("pcs", () => onChange.current());
+    client.on("pairing", () => changed(n => n + 1));
+    client.on("pcs", list => { setPcs(list); changed(n => n + 1); });
     client.on("error", e => {
       if (e.of === "delete-account" || e.of === "remove-device") {
         pending.current = deleting.current = false;
@@ -137,16 +165,5 @@ export function AccountPanel({ onConnect, changed }: { onConnect: (ep: Endpoint)
     }
   }
 
-  return <>
-    {message && <p role="status">{message}</p>}
-    {auth && (notice ? <p>{notice}</p> : session ? socket ? <>
-      <AccountHome socket={socket} visible={!devices} onConnect={onConnect} onDevices={() => showDevices(true)} />
-      {devices && <DevicesScreen socket={socket} busy={busy} back={() => showDevices(false)} leave={leave} />}
-    </> : <p>Connecting to your account…</p> : <section className="account">
-      <h2>Sign in</h2>
-      <div className="row"><button disabled={busy} onClick={() => login("google")}>Google</button>
-        <button disabled={busy} onClick={() => login("github")}>GitHub</button></div>
-    </section>)}
-    <a className="privacy" href="https://botmakerhub.com/privacy/" target="_blank" rel="noreferrer">Privacy policy</a>
-  </>;
+  return { supported: auth !== null, notice, session, name, socket, pcs, pairings, message, busy, login, leave };
 }

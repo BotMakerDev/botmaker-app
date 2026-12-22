@@ -39,9 +39,21 @@ fail — no `VideoDecoder`, a `configure` that throws, a decoder that errors mid
 an empty `accept`, and the host resumes JPEG. A client that never says hello is a JPEG client, which is why no
 version number appears anywhere in this.
 
+## The tabs
+
+With no PC shown, the app has three tabs (`web/src/Home.tsx`), in the website's look (`web/src/tokens.css`):
+
+- **My PCs**: the account's PCs with their runs, the PCs added without the account, and *Add a PC*.
+- **Gallery**: the bots of the public `catalog.json`. *Send to my PC* asks the relay to pass one to a PC of the account
+  that is online; its core checks the bot against the signed catalog, and Studio asks before it opens it.
+- **Account**: sign in, the account's phones, sign out; the app's version and its privacy line.
+
+A browser page that has no sign-in (the one the core or the relay serves) shows My PCs alone. The app reopens on the PC
+it showed last, which is how a notification leads to its run; **‹** or Back comes to the tabs.
+
 ## The screen
 
-A status line (state, why there is no picture, *Bot · Instance*, a **⋯** menu) sits above the picture, and three
+A status line (**‹**, state, why there is no picture, *Bot · Instance*, a **⋯** menu) sits above the picture, and three
 buttons below it: **Start/Stop**, **Pause/Resume** and **Touch**. In landscape the buttons are a rail beside the
 picture. The menu holds **Overlays**, **Keys** (with Touch armed), **Log**, **Fit** and **Disconnect**.
 
@@ -75,7 +87,7 @@ Capacitor for a native mobile app.
 
 ### Pairing & updates
 
-- **Pairing by QR scan.** The connect screen has a **📷 Scan QR** button (`web/src/QrScanner.tsx`): it opens
+- **Pairing by QR scan.** My PCs has a **Scan QR** button (`web/src/QrScanner.tsx`): it opens
   the rear camera via **ZXing** (`@zxing/browser`, `BrowserQRCodeReader.decodeFromConstraints` with continuous
   autofocus) — a robust continuous-decode loop that stays smooth while the camera moves toward the code — and
   decodes the pairing QR straight into `parseUrl` → connect. No URL typing, no registration. Pasting a URL still
@@ -84,13 +96,13 @@ Capacitor for a native mobile app.
   (`visibilitychange`/focus): backgrounding the app (e.g. opening the native camera) suspends the camera track,
   so it re-acquires a fresh one on return instead of showing a frozen/black frame.
 - **Connection history & reconnect.** Endpoints are remembered as a list (`web/src/config.ts`,
-  `botpilot.connections`, migrated from the old single-endpoint key). The connect screen shows a **Recent
-  connections** list — tap to reconnect without rescanning (the computer keeps a **stable pairing token** until
+  `botpilot.connections`, migrated from the old single-endpoint key). My PCs lists those
+  added without the account — tap to reconnect without rescanning (the computer keeps a **stable pairing token** until
   you reset it, so a saved connection stays valid across restarts). When a socket is stuck reconnecting, a
   **Switch connection** overlay returns to the list without dropping the saved entry.
 - **In-app auto-update.** On launch the app best-effort checks the latest GitHub release
   (`web/src/useAppUpdate.ts`, throttled) and, if newer than the built-in `__APP_VERSION__` (the release tag;
-  `web/vite.config.ts`), shows an **Update available** banner. The connect-screen footer also shows the current
+  `web/vite.config.ts`), shows an **Update available** banner. The Account tab also shows the current
   version and a **Check for updates** button (force-checks, ignoring the throttle). The app alone checks: a
   browser is served by the computer and shows neither.
 

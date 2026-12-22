@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Base application theme. -->
     <style name="AppTheme" parent="Theme.AppCompat.Light.DarkActionBar">
@@ -13,12 +13,18 @@
         <item name="windowActionBar">false</item>
         <item name="windowNoTitle">true</item>
         <item name="android:background">@null</item>
-        <!-- Dark window background so any residual safe-area / cutout gutter is never bare white. -->
-        <item name="android:windowBackground">#FF0F1115</item>
+        <!-- The page's own background (web/src/tokens.css), light and dark, behind it and in the system bars. -->
+        <item name="android:windowBackground">@color/app_background</item>
+        <item name="android:statusBarColor">@color/app_status</item>
+        <item name="android:navigationBarColor">@color/app_navigation</item>
+        <item name="android:windowLightStatusBar" tools:targetApi="23">@bool/light_look</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">@bool/light_look</item>
     </style>
 
-
+    <!-- The app's icon on that background while the page loads. -->
     <style name="AppTheme.NoActionBarLaunch" parent="Theme.SplashScreen">
-        <item name="android:background">@drawable/splash</item>
+        <item name="windowSplashScreenBackground">@color/app_background</item>
+        <item name="windowSplashScreenAnimatedIcon">@mipmap/ic_launcher</item>
+        <item name="postSplashScreenTheme">@style/AppTheme.NoActionBar</item>
     </style>
 </resources>

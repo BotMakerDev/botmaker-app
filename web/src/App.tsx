@@ -13,7 +13,7 @@ import {
 import { usePilot } from "./usePilot";
 import { retryPushDebts } from "./push";
 import { Renderer } from "./Renderer";
-import { ConnectScreen } from "./ConnectScreen";
+import { Home } from "./Home";
 import { accountPcs, ACCOUNT_PCS_KEY } from "./accountSocket";
 import { LogDrawer } from "./LogDrawer";
 import { reachSteps } from "./reach";
@@ -187,7 +187,7 @@ export function App() {
     return (
       <>
         {updateBanner}
-        <ConnectScreen onConnect={connect} />
+        <Home onConnect={connect} />
       </>
     );
   }
@@ -238,6 +238,7 @@ export function App() {
           reason={reason}
           runs={runs}
           shownRun={shownRun}
+          onHome={disconnect}
           onPick={pickRun}
           onOverview={() => setOverview(true)}
           menu={menu}

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- web/src/tokens.css's background, as the window and the system bars take it. -->
+    <color name="app_background">#F3EEE4</color>
+    <!-- Dark: a phone before Android 6 draws its clock and icons white whatever the look. -->
+    <color name="app_status">#1D1B17</color>
+    <!-- Dark: a phone before Android 8.1 draws its navigation buttons white whatever the look. -->
+    <color name="app_navigation">#1D1B17</color>
+    <bool name="light_look">true</bool>
+</resources>

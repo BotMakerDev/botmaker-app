@@ -75,7 +75,7 @@ describe("the status line", () => {
     const picked: string[] = [];
     render(createElement(StatusLine, {
       status: "connected", runState: "paused", reason: "The game window is closed.", runs, shownRun,
-      onPick: (id) => picked.push(id), onOverview: () => {}, menu: [{ label: "Fit", run: () => {} }], menuOpen,
+      onHome: () => picked.push("home"), onPick: (id) => picked.push(id), onOverview: () => {}, menu: [{ label: "Fit", run: () => {} }], menuOpen,
       onMenu: () => {},
     }));
     return picked;

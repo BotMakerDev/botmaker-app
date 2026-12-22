@@ -28,6 +28,8 @@ interface Props {
   reason: string | null;
   runs: RunEntry[];
   shownRun: string | null;
+  /** Back to the tabs; landscape has no room for its button and keeps the menu's Disconnect. */
+  onHome: () => void;
   onPick: (run: string) => void;
   onOverview: () => void;
   menu: MenuItem[];
@@ -41,7 +43,7 @@ interface Props {
  * side rail (see styles.css), which is why the state and the actions are elements of their own.
  */
 export function StatusLine(props: Props) {
-  const { status, runState, reason, runs, shownRun, onPick, onOverview, menu, menuOpen, onMenu } = props;
+  const { status, runState, reason, runs, shownRun, onHome, onPick, onOverview, menu, menuOpen, onMenu } = props;
   const connected = status === "connected";
   const from = useRef<{ x: number; y: number } | null>(null);
 
@@ -67,6 +69,7 @@ export function StatusLine(props: Props) {
       onPointerUp={(e) => swiped(e.clientX, e.clientY)}
       onPointerCancel={() => (from.current = null)}
     >
+      <button className="home-back" aria-label="My PCs" onClick={onHome}>‹</button>
       <div className="state">
         <span className={`dot ${connected ? runState : "offline"}`} />
         <span className="word">{connected ? STATE_WORDS[runState] : CONN_WORDS[status]}</span>

@@ -21,6 +21,9 @@ interface Props {
 export function QrScanner({ onResult, onCancel }: Props) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Held in a ref: the page under the scanner renders again on every account event, and that must not restart the camera.
+  const latest = useRef(onResult);
+  latest.current = onResult;
 
   useEffect(() => {
     let controls: IScannerControls | null = null;
@@ -30,7 +33,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
     const finish = (text: string) => {
       if (done) return;
       done = true;
-      onResult(text);
+      latest.current(text);
     };
 
     const stop = () => {
@@ -102,7 +105,7 @@ export function QrScanner({ onResult, onCancel }: Props) {
       window.removeEventListener("pageshow", onResume);
       stop();
     };
-  }, [onResult]);
+  }, []);
 
   return (
     <div className="scanner">
