@@ -43,6 +43,7 @@ describe("the three buttons", () => {
     const sent: ControlCmd[] = [];
     render(createElement(RunControls, {
       connected: true, runState, shownRun, send: (cmd) => sent.push(cmd), touch: false, onTouch: () => {},
+      onParams: null, onFull: () => {},
     }));
     return sent;
   }
@@ -75,7 +76,7 @@ describe("the status line", () => {
     const picked: string[] = [];
     render(createElement(StatusLine, {
       status: "connected", runState: "paused", reason: "The game window is closed.", runs, shownRun,
-      onHome: () => picked.push("home"), onPick: (id) => picked.push(id), onOverview: () => {}, menu: [{ label: "Fit", run: () => {} }], menuOpen,
+      pcName: "Desk", onPcs: () => picked.push("pcs"), onPick: (id) => picked.push(id), onOverview: () => {}, menu: [{ label: "Fit", run: () => {} }], menuOpen,
       onMenu: () => {},
     }));
     return picked;

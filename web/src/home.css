@@ -1,5 +1,6 @@
-/* The three tabs: My PCs, Gallery, Account. The page itself scrolls; the header and the tabs stay. */
-.home { min-height: 100dvh; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+/* The pages beside the Pilot: My PCs, Gallery, Account. The page itself scrolls; its header and the tabs stay. */
+.home { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; overflow-wrap: anywhere; }
+.home[hidden], .pilot[hidden] { display: none; }
 .home-top {
   position: sticky;
   top: 0;
@@ -125,24 +126,42 @@
 .send-sheet .close { margin-top: 16px; width: 100%; }
 
 .tabs {
-  position: sticky;
-  bottom: 0;
-  z-index: 2;
+  flex: none;
   display: flex;
   padding: 0 max(6px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(6px, env(safe-area-inset-left));
   border-top: 1px solid var(--line);
   background: var(--bg);
 }
-.home .tabs button {
+.tabs button {
   flex: 1;
   min-height: 52px;
   margin-top: -1px;
+  padding: 9px 4px;
   border: none;
   border-top: 3px solid transparent;
-  border-radius: 0;
+  background: none;
   color: var(--muted);
+  font: 600 14px var(--font-body);
+  cursor: pointer;
 }
-.home .tabs button[aria-current] { border-top-color: var(--accent); color: var(--fg); }
+.tabs button:active { background: var(--soft); }
+.tabs button[aria-current] { border-top-color: var(--accent); color: var(--fg); }
+/* A run waits on you, said while another tab is shown. */
+.tab-badge {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+}
+/* A phone on its side gives the live screen the whole height, and so does the full screen. */
+.app.full .tabs { display: none; }
+@media (orientation: landscape) and (max-height: 500px) {
+  .app.live .tabs, .app.live .full-toggle { display: none; }
+  .app.live .controls { gap: 4px; }
+  .app.live .controls button { min-height: 44px; padding: 2px 0; }
+}
 
 /* The app's version and what the relay learns, at the foot of a page. */
 .about { margin-top: 28px; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--muted); }

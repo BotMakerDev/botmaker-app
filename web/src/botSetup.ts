@@ -24,6 +24,15 @@ export const NO_SETUP: BotSetup = {
   bots: null, bot: null, params: null, refused: null, asking: false, starting: null,
 };
 
+/**
+ * The bot a run is of: a run tells only its bot's name, so none where two bots of the PC share it. Setting the wrong
+ * one's parameters would be worse than going through the list.
+ */
+export function botNamed(bots: BotEntry[] | null, name: string | undefined): BotEntry | null {
+  const named = bots?.filter((bot) => bot.name === name) ?? [];
+  return named.length === 1 ? named[0] : null;
+}
+
 /** The parameters under their group's name, each group where the host's list first names it. */
 export function byGroup(params: BotParam[]): { group: string; params: BotParam[] }[] {
   const groups: { group: string; params: BotParam[] }[] = [];

@@ -42,6 +42,11 @@ export function runName(runs: RunEntry[], shown: string | null): string {
   return runs.length === 1 ? run.bot : `${run.bot} · ${tileName(run)}`;
 }
 
+/** What a run's chip says: its bot, and which of that bot's runs it is when there are several. */
+export function chipName(runs: RunEntry[], run: RunEntry): string {
+  return siblings(runs, run.id).length > 1 ? `${run.bot} · ${tileName(run)}` : run.bot;
+}
+
 /** Whether there is a run to switch to: a second one, or a single one while none is shown. */
 export function choosable(runs: RunEntry[], shown: string | null): boolean {
   return runs.length > 1 || (runs.length === 1 && shown === null);

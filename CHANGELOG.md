@@ -6,6 +6,21 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+### Added
+
+- **The Pilot is a tab**, beside Gallery, My PCs and Account, so the others stay one tap away while a PC is open. The
+  connection stays when you leave it and the picture stops, which needs the next BotMaker on the PC. An amber dot on
+  the tab says a run waits for you.
+- **A chip per run** above the live screen, amber while it waits, and **+** to start another bot.
+- **⚙ Params** under the live screen opens the parameters of the bot it shows.
+- **⛶ Full** gives the live screen the whole phone; ✕ or Back leaves it. Turning the phone on its side hides the tabs too.
+
+### Changed
+
+- Back on the live screen leaves the app instead of closing the connection; *Disconnect* is in the ⋯ menu.
+
 ## [0.11.1] — 2026-12-22
 
 ### Fixed

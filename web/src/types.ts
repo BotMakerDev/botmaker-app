@@ -91,6 +91,8 @@ export type ControlCmd =
   | SelectCmd
   /** Whether this phone is showing every run at once; the host sends `thumb` messages only while it is. */
   | { cmd: "overview"; on: boolean }
+  /** Whether this phone shows its live screen; off, the host keeps it connected and sends it no picture. */
+  | { cmd: "watch"; on: boolean }
   | { cmd: "interact"; on: boolean; run?: string }
   | HelloCmd
   | AnswerCmd

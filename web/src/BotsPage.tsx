@@ -1,7 +1,6 @@
 import { useState } from "react";
 import type { BotParam } from "./types";
 import { byGroup, takes, type BotSetup } from "./botSetup";
-import { useBack } from "./useBack";
 
 interface Props {
   setup: BotSetup;
@@ -19,7 +18,6 @@ interface Props {
 export function BotsPage({ setup, running, onShow, onSet, onStart, onClose }: Props) {
   const { bots, bot, params, refused, asking, starting } = setup;
   const shown = bots?.find((one) => one.id === bot);
-  useBack(shown !== undefined, () => onShow(null));
 
   if (!shown) {
     return (

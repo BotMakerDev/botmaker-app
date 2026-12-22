@@ -32,7 +32,8 @@ export function PcsPage({ account, visible, onConnect }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [recent, setRecent] = useState<SavedConnection[]>(() => loadConnections());
   useBack(scanning, () => setScanning(false));
-  useEffect(() => setRecent(loadConnections()), [pairings]);
+  // Read again each time the tab is shown: the page stays while a PC is opened, which moves it to the top.
+  useEffect(() => setRecent(loadConnections()), [pairings, visible]);
 
   // A scanned QR is just a pairing URL — parse it and connect straight away (same path as paste).
   const onScan = (text: string) => {
