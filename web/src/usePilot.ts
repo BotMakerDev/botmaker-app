@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
-  ConnStatus, ControlCmd, Endpoint, Frame, RunAsk, RunEntry, RunState, RunStatusInfo, StatusCard, TelemetryEvent,
-  TraceLine, VideoStreamInfo,
+  BotEntry, BotParam, ConnStatus, ControlCmd, Endpoint, Frame, RunAsk, RunEntry, RunState, RunStatusInfo, StatusCard,
+  TelemetryEvent, TraceLine, VideoStreamInfo,
 } from "./types";
+import { NO_SETUP, type BotSetup } from "./botSetup";
 import { wsUrl } from "./config";
 import { registerPush } from "./push";
 import { RELAY_NOTES, RelaySocket } from "./relaySocket";
@@ -87,6 +88,10 @@ export function usePilot(endpoint: Endpoint | null) {
   const [thumbs, setThumbs] = useState<Record<string, string>>({});
   // Each run's cards and open question, by run id ("" for the open project's run the host lists nowhere).
   const [statuses, setStatuses] = useState<Record<string, RunStatusInfo>>({});
+  // The PC's bots and the one being set up here.
+  const [setup, setSetup] = useState<BotSetup>(NO_SETUP);
+  // The last run started from here, once the host says which it is.
+  const [startedRun, setStartedRun] = useState<string | null>(null);
   const shownRef = useRef<string | null>(null);
   /** The run the user asked for and the host has not answered with yet. */
   const pickedRef = useRef<string | null>(null);
@@ -117,6 +122,33 @@ export function usePilot(endpoint: Endpoint | null) {
   );
 
   const clearThumbs = useCallback(() => setThumbs({}), []);
+
+  /** Opens a bot's page, asking the host for its parameters; null goes back to the list. */
+  const showBot = useCallback(
+    (bot: string | null) => {
+      setSetup((held) => ({ ...held, bot, params: null, refused: null, asking: bot !== null }));
+      if (bot !== null) send({ cmd: "params", bot });
+    },
+    [send],
+  );
+
+  /** Sets a parameter of a bot; no value puts the author's back. The host's `params` says what it now is. */
+  const setParam = useCallback(
+    (bot: string, param: string, value?: string) => {
+      setSetup((held) => ({ ...held, refused: null, asking: true }));
+      send({ cmd: "set", bot, param, ...(value === undefined ? {} : { value }) });
+    },
+    [send],
+  );
+
+  /** Starts a bot of the PC. Its run is the one shown here once the host says which it is. */
+  const startBot = useCallback(
+    (bot: string) => {
+      setSetup((held) => ({ ...held, refused: null, starting: bot }));
+      send({ cmd: "start-bot", bot });
+    },
+    [send],
+  );
 
   /**
    * Answers ask `id`. The host's next `status` drops the question once it is taken; a `notice` says why when it was
@@ -229,6 +261,7 @@ export function usePilot(endpoint: Endpoint | null) {
       setReason(null);
       setReady(false);
       setThumbs({});
+      setSetup(NO_SETUP);   // the host tells its bots again; what it had yet to answer it never will
       pickedRef.current = null;
       if (!old) return;
       old.onopen = old.onclose = old.onerror = old.onmessage = null;
@@ -322,6 +355,10 @@ export function usePilot(endpoint: Endpoint | null) {
         jpeg?: string;
         cards?: StatusCard[];
         ask?: RunAsk | null;
+        bots?: BotEntry[];
+        bot?: string;
+        params?: BotParam[] | null;
+        refused?: string | null;
       };
       try {
         msg = JSON.parse(text);
@@ -388,6 +425,23 @@ export function usePilot(endpoint: Endpoint | null) {
           const { [id]: _gone, ...rest } = held;
           return cards.length === 0 && ask === null ? rest : { ...rest, [id]: { cards, ask } };
         });
+      }
+      else if (msg.type === "bots" && Array.isArray(msg.bots)) {
+        const bots = msg.bots;
+        setSetup((held) => ({ ...held, bots }));
+      }
+      else if (msg.type === "params" && typeof msg.bot === "string") {
+        const { bot, refused = null } = msg;
+        const params = Array.isArray(msg.params) ? msg.params : null;
+        // A refusal carries no list: what is shown is still what the PC keeps. Another bot's answer comes too late.
+        setSetup((held) => held.bot !== bot ? held
+          : { ...held, params: params ?? held.params, refused, asking: false });
+      }
+      else if (msg.type === "started" && typeof msg.bot === "string") {
+        const { bot, refused = null } = msg;
+        setSetup((held) => ({ ...held, starting: null, refused: held.bot === bot ? refused : held.refused }));
+        if (typeof msg.runId === "string") setStartedRun(msg.runId);
+        else if (refused) setNotice(refused);   // the user may have left the bot's page since
       }
       else if (msg.type === "ping") {
         watchForSilence();
@@ -506,6 +560,7 @@ export function usePilot(endpoint: Endpoint | null) {
 
   return {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
-    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready,
+    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready, setup, showBot, setParam, startBot,
+    startedRun,
   };
 }

@@ -479,7 +479,7 @@ body {
   .screen.with-turn { display: flex; flex-direction: row; }
   .screen.with-turn .turn { width: 45%; max-height: none; border-bottom: none; border-right: 1px solid var(--line); }
 }
-.answer input {
+.answer input, .answer textarea, .answer select {
   flex: 1;
   min-width: 0;
   padding: 8px;
@@ -499,7 +499,68 @@ body {
 }
 .answer button:disabled { opacity: 0.5; }
 
-/* --- Log drawer: the run's trace, a sheet over the lower half of the stage --- */
+/* --- The PC's bots, and one's parameters --- */
+.start-a-bot {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1;
+  min-height: 48px;
+  padding: 0 20px;
+}
+.start-a-bot, .bot-start button.main {
+  border: 1px solid var(--accent);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+}
+.bots { display: flex; flex-direction: column; gap: 8px; }
+.bots button {
+  display: flex;
+  justify-content: space-between;
+  min-height: 48px;
+  align-items: center;
+  padding: 0 14px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-weight: 600;
+  text-align: left;
+}
+.bots-none { color: var(--muted); }
+.bot-name { margin: 4px 0 0; font-size: 22px; }
+.param { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
+.param small { display: block; margin-top: 2px; color: var(--muted); }
+.param code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
+.param-java { margin: 6px 0 0; }
+.param-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.param-name button {
+  min-height: 36px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+}
+.param .answer button, .param .answer input, .param .answer select { min-height: 44px; }
+.bot-start {
+  position: sticky;
+  bottom: 0;
+  padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+  background: var(--bg);
+}
+.bot-start p { margin: 0 0 8px; color: var(--error); overflow-wrap: anywhere; white-space: pre-line; }
+.bot-start button.main { width: 100%; min-height: 48px; }
+.bot-start button:disabled { opacity: 0.5; }
+
+/* --- Log drawer:the run's trace, a sheet over the lower half of the stage --- */
 .log-drawer {
   position: absolute;
   left: 0;

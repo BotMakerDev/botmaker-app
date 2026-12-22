@@ -26,7 +26,7 @@ import type { Endpoint, TelemetryEvent, TraceLine } from "./types";
 const GOLDEN_PATH = join(process.cwd(), "src", "wire-golden.json");
 
 /** Update together with `GOLDEN_SHA256` in the Studio repo's `TelemetryWireContractTest`. */
-const GOLDEN_SHA256 = "5d018eeb882ab33826e3f34ad0f6f2c9d8b82488d6cb88642d0aad1ee5149bcf";
+const GOLDEN_SHA256 = "f4f62585d8718d6da50a2dca79f26fdd799575b72db824d8ef70f78cf601a94a";
 
 const CORPUS = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, Record<string, unknown>>;
 
@@ -353,6 +353,78 @@ describe("what the client makes of a status message", () => {
   test("no cards and no question holds nothing for that run", () => {
     const api = deliver("status.cleared");
     expect(api.statuses).toEqual({});
+  });
+});
+
+describe("what the client makes of the PC's bots", () => {
+  const FARMER = "/home/me/BotMakerProjects/Farmer";
+  const ROUNDS = "com.me:farmer#ROUNDS";
+
+  /** A client on the Farmer's page, and what it sends and holds from there. */
+  function onFarmer() {
+    const h = harness();
+    const tell = (name: string) => {
+      covered.add(name);
+      act(() => h.socket().deliver(JSON.stringify(CORPUS[name])));
+    };
+    act(() => h.socket().open());
+    tell("bots");
+    h.socket().sent.length = 0;
+    act(() => h.api().showBot(FARMER));
+    return { h, tell, sent: () => h.socket().sent.splice(0).map((text) => JSON.parse(text) as unknown) };
+  }
+
+  test("a bot's page asks for its parameters, and a refusal keeps them", () => {
+    const { h, tell, sent } = onFarmer();
+    expect(h.api().setup.bots?.map((bot) => bot.name)).toEqual(["Farmer", "Fisher"]);
+    expect(h.api().setup).toMatchObject({ params: null, asking: true });
+    expect(sent()).toEqual([{ cmd: "params", bot: FARMER }]);
+
+    tell("params");
+    expect(h.api().setup).toMatchObject({ params: CORPUS["params"].params, asking: false, refused: null });
+
+    act(() => h.api().setParam(FARMER, ROUNDS, "many"));
+    act(() => h.api().setParam(FARMER, ROUNDS));
+    expect(sent()).toEqual([
+      { cmd: "set", bot: FARMER, param: ROUNDS, value: "many" }, { cmd: "set", bot: FARMER, param: ROUNDS },
+    ]);
+    tell("params.refused");
+    expect(h.api().setup).toMatchObject({
+      params: CORPUS["params"].params, asking: false, refused: CORPUS["params.refused"].refused,
+    });
+    h.unmount();
+  });
+
+  test("an answer for a bot no longer shown changes nothing", () => {
+    const { h, tell } = onFarmer();
+    act(() => h.api().showBot("/home/me/BotMakerProjects/Fisher"));
+    tell("params");
+    expect(h.api().setup).toMatchObject({ params: null, asking: true });
+    h.unmount();
+  });
+
+  test("a start is waited for, then names its run or says why there is none", () => {
+    const { h, tell, sent } = onFarmer();
+    sent();
+    act(() => h.api().startBot(FARMER));
+    expect(sent()).toEqual([{ cmd: "start-bot", bot: FARMER }]);
+    expect(h.api().setup.starting).toBe(FARMER);
+    tell("started.refused");
+    expect(h.api().setup).toMatchObject({ starting: null, refused: CORPUS["started.refused"].refused });
+    expect(h.api().startedRun).toBeNull();
+
+    act(() => h.api().startBot(FARMER));
+    tell("started");
+    expect(h.api().setup).toMatchObject({ starting: null, refused: null });
+    expect(h.api().startedRun).toBe(CORPUS["started"].runId);
+    h.unmount();
+  });
+
+  test("a lost connection waits for no answer", () => {
+    const { h } = onFarmer();
+    act(() => h.socket().close(1006, ""));
+    expect(h.api().setup).toMatchObject({ bots: null, bot: null, asking: false });
+    h.unmount();
   });
 });
 

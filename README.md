@@ -59,6 +59,9 @@ A status line (**‹**, state, why there is no picture, *Bot · Instance*, a **�
 buttons below it: **Start/Stop**, **Pause/Resume** and **Touch**. In landscape the buttons are a rail beside the
 picture. The menu holds **Overlays**, **Keys** (with Touch armed), **Log**, **Fit** and **Disconnect**.
 
+**▶ Start a bot**, shown while nothing runs, and *Bots on this PC* in the menu list the PC's bots. A bot's page sets its
+parameters (text, numbers, yes or no, choices; the rest is shown and set on the PC) and starts it.
+
 With several runs live, **▦ N runs** opens an overview with a small picture of each, grouped by bot, and in
 portrait a sideways swipe on the status line moves between the runs of the bot shown. Each phone picks its own
 run. Switching clears the picture and the log and disarms Touch, so nothing of the run left behind is shown or
@@ -222,6 +225,9 @@ A bad token closes the socket with code 1008.
 | server → client | text | `{"type":"video","codec":…,"sx":…,"sy":…,"sw":…,"sh":…}` — a null `codec` ends the stream |
 | server → client | text | `{"type":"thumb","runId":…,"jpeg":<base64>}` — only while this phone's overview is open, at most once a second per run |
 | server → client | text | `{"type":"status","runId":…,"cards":[{"plugin":…,"headline":…,"done":2,"total":5,"facts":[{"name":…,"value":…}],"picture":{"data":<base64>,"mime":"image/png","caption":…}\|null,"waits":true}],"ask":{"id":7,"kind":"text\|number\|whole\|yes-no\|choice","prompt":…,"choices":[…]}\|null}` — on connect and when a run's status changes; no cards and no ask: nothing to show, or the run ended. `runId` `""` is the open project's own run |
+| server → client | text | `{"type":"bots","bots":[{"id":…,"name":…}]}` — the PC's bots, on connect and after `bots`; a host that sets none up sends none |
+| server → client | text | `{"type":"params","bot":id,"params":[{"key":…,"group":…,"name":…,"description":…,"kind":"text\|whole\|number\|yes-no\|choice\|secret\|pc-only","choices":[…],"value":…\|null,"java":…,"changed":true}]\|null,"refused":…\|null}` — to the phone that asked; null `params` with a refusal |
+| server → client | text | `{"type":"started","bot":id,"runId":…\|null,"refused":…\|null}` — to the phone that asked |
 | server → client | text | `{"type":"telemetry", …}` |
 | server → client | text | `{"type":"trace","line":{"ts":…,"level":"debug\|info\|warn\|error\|","source":"Vision","text":…,"count":1}}` — the run's last 200 are replayed on connect |
 | server → client | text | `{"type":"input","kinds":["tap",…,"key","text"]}` on connect — the keyboard shows only when `key` is listed |
@@ -231,6 +237,8 @@ A bad token closes the socket with code 1008.
 | client → server | text | `{"cmd":"select","run":id}` — this phone's pick; no `run` is the host's default |
 | client → server | text | `{"cmd":"overview","on":true}` |
 | client → server | text | `{"cmd":"answer","ask":7,"value":"64"}` — answers an open ask once, whichever client is first; a late answer gets a `notice` |
+| client → server | text | `{"cmd":"bots"}` / `{"cmd":"params","bot":id}` / `{"cmd":"start-bot","bot":id}` |
+| client → server | text | `{"cmd":"set","bot":id,"param":key,"value":"5"}` — the value as a person types it; no `value` puts the author's back |
 | client → server | text | `{"cmd":"start\|stop\|pause\|resume","run":id}` — a `run` that is not the one the phone is shown is refused |
 | client → server | text | `{"cmd":"interact","on":true,"run":id}` — arm/disarm Touch; disarming is never refused |
 | client → server | text | `{"cmd":"input","kind":"tap\|down\|move\|up\|scroll","x":…,"y":…,"button":1,"amount":-1}` |

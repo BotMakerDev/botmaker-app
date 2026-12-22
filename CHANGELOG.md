@@ -12,6 +12,10 @@ Release only.
 
 - **The gallery**: every bot of the BotMaker catalog, with a search. *Send to my PC* sends one to a PC of your account
   that is online, where Studio asks before it opens the bot.
+- **Set up and start any bot of the PC**: *Start a bot* on the live screen, or *Bots on this PC* in its menu, lists
+  them. A bot's page sets its parameters that are a text, a number, a yes or no or a choice, puts the author's value
+  back, and starts it. The PC checks each value and says why it refuses one. Secrets and other types are set on the PC.
+  The page of a bot that runs says that a change applies to its next run.
 
 ### Changed
 

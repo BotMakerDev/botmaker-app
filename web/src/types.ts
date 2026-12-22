@@ -94,6 +94,7 @@ export type ControlCmd =
   | { cmd: "interact"; on: boolean; run?: string }
   | HelloCmd
   | AnswerCmd
+  | BotCmd
   | InputCmd
   | KeyCmd
   | TextCmd;
@@ -112,6 +113,38 @@ export interface AnswerCmd {
   cmd: "answer";
   ask: number;
   value: string;
+}
+
+/**
+ * This phone setting up or starting a bot of the PC, running or not; the host answers this phone alone. `bot` is an id
+ * of its `bots` message, `param` a key of its `params` message. A `set` with no `value` puts the author's value back.
+ */
+export type BotCmd =
+  | { cmd: "bots" }
+  | { cmd: "params" | "start-bot"; bot: string }
+  | { cmd: "set"; bot: string; param: string; value?: string };
+
+/** One bot of the PC. `id` is the host's own and means nothing to the phone but to send it back. */
+export interface BotEntry {
+  id: string;
+  name: string;
+}
+
+/**
+ * One parameter of a bot. `kind` is "text", "whole", "number", "yes-no", "choice", "secret" or "pc-only", and any
+ * other is set on the PC only. `value` is what a person would type for it, null when no control can show it; `java`
+ * is how the bot has it, "" for a secret. `changed`: this PC keeps another value than the author's.
+ */
+export interface BotParam {
+  key: string;
+  group: string;
+  name: string;
+  description: string;
+  kind: string;
+  choices: string[];
+  value: string | null;
+  java: string;
+  changed: boolean;
 }
 
 /** One fact of a card: a name and what it says. */

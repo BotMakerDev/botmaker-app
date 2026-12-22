@@ -210,5 +210,70 @@
     "runId": "20261127-101730-c3d4",
     "cards": [],
     "ask": null
+  },
+  "bots": {
+    "type": "bots",
+    "bots": [
+      {"id": "/home/me/BotMakerProjects/Farmer", "name": "Farmer"},
+      {"id": "/home/me/BotMakerProjects/Fisher", "name": "Fisher"}
+    ]
+  },
+  "params": {
+    "type": "params",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "params": [
+      {
+        "key": "com.me:farmer#ROUNDS",
+        "group": "Farming",
+        "name": "rounds",
+        "description": "How many rounds a run plays.",
+        "kind": "whole",
+        "choices": [],
+        "value": "3",
+        "java": "3",
+        "changed": true
+      },
+      {
+        "key": "com.me:farmer#PACE",
+        "group": "Farming",
+        "name": "pace",
+        "description": "",
+        "kind": "choice",
+        "choices": ["FAST", "SLOW"],
+        "value": "SLOW",
+        "java": "Pace.SLOW",
+        "changed": false
+      },
+      {
+        "key": "com.me:farmer#PLACES",
+        "group": "Farming",
+        "name": "places",
+        "description": "",
+        "kind": "pc-only",
+        "choices": [],
+        "value": null,
+        "java": "List.of(\"north\")",
+        "changed": false
+      }
+    ],
+    "refused": null
+  },
+  "params.refused": {
+    "type": "params",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "params": null,
+    "refused": "“many” is not a value of rounds."
+  },
+  "started": {
+    "type": "started",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "runId": "20261127-101500-a1b2",
+    "refused": null
+  },
+  "started.refused": {
+    "type": "started",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "runId": null,
+    "refused": "Farmer is running already."
   }
 }

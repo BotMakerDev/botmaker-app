@@ -26,6 +26,7 @@ import { UpdateLink } from "./UpdateLink";
 import { StatusLine, type MenuItem } from "./StatusLine";
 import { RunControls } from "./RunControls";
 import { Overview } from "./Overview";
+import { BotsPage } from "./BotsPage";
 import { YourTurn } from "./YourTurn";
 import { useTurn } from "./useTurn";
 import { leadCard, statusOf } from "./status";
@@ -53,7 +54,8 @@ export function App() {
   const { available: updateAvailable, latest } = useAppUpdate();
   const {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
-    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready,
+    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready, setup, showBot, setParam, startBot,
+    startedRun,
   } = usePilot(endpoint);
   const connected = status === "connected";
   const turn = useTurn(shownRun, statusOf(statuses, shownRun));
@@ -66,6 +68,10 @@ export function App() {
   const [overview, setOverview] = useState(false);
   // With the connection gone, or nothing to switch to, there is no grid to show.
   const overviewShown = overview && connected && choosable(runs, shownRun);
+  const [botsOpen, setBotsOpen] = useState(false);
+  // Only a host that told its bots sets any up; without a connection there is none to tell.
+  const offersBots = connected && setup.bots !== null;
+  const botsShown = botsOpen && offersBots;
   const shownRunRef = useRef(shownRun);
   shownRunRef.current = shownRun;
 
@@ -160,9 +166,27 @@ export function App() {
     [pick],
   );
 
-  // Back closes the innermost thing: the menu, the overview, your turn, the keyboard, the log, then the connection.
+  const openBots = () => {
+    send({ cmd: "bots" });   // one may have been made or deleted since the phone connected
+    showBot(null);
+    setBotsOpen(true);
+  };
+  useEffect(() => {
+    if (!botsShown) setBotsOpen(false);
+  }, [botsShown]);
+
+  // What was started here is what to look at next.
+  useEffect(() => {
+    if (startedRun === null) return;
+    setBotsOpen(false);
+    pickRun(startedRun);
+  }, [startedRun, pickRun]);
+
+  // Back closes the innermost thing: the menu, the bots (a bot's own page closes itself first), the overview, your
+  // turn, the keyboard, the log, then the connection.
   useBack(endpoint !== null, () => {
     if (menuOpen) setMenuOpen(false);
+    else if (botsShown) setBotsOpen(false);
     else if (overviewShown) setOverview(false);
     else if (turn.open) turn.leave();
     else if (keyboard) setKeyboard(false);
@@ -193,6 +217,7 @@ export function App() {
   }
 
   const menu: MenuItem[] = [
+    ...(offersBots ? [{ label: "▶ Bots on this PC", run: openBots }] : []),
     {
       label: overlays ? "◎ Overlays on" : "◎ Overlays off",
       on: overlays,
@@ -257,6 +282,9 @@ export function App() {
             {...gestures}
           />
           {connected && reason && <div className="no-picture">{reason}</div>}
+          {offersBots && runs.length === 0 && !turn.info && (
+            <button className="start-a-bot" onClick={openBots}>▶ Start a bot</button>
+          )}
           {turn.info && !turn.open && (
             <button className="turn-bar" onClick={turn.reopen}>
               <b>Your turn</b> <span>{leadCard(turn.info)?.waits ? leadCard(turn.info)!.headline : turn.info.ask?.prompt}</span>
@@ -315,6 +343,16 @@ export function App() {
             if (run !== shownRun) pickRun(run);
           }}
           onClose={() => setOverview(false)}
+        />
+      )}
+      {botsShown && (
+        <BotsPage
+          setup={setup}
+          running={runs.map((run) => run.bot)}
+          onShow={showBot}
+          onSet={(param, value) => setup.bot !== null && setParam(setup.bot, param, value)}
+          onStart={() => setup.bot !== null && startBot(setup.bot)}
+          onClose={() => setBotsOpen(false)}
         />
       )}
     </div>
