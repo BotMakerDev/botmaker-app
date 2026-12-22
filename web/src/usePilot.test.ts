@@ -194,6 +194,62 @@ describe("connecting", () => {
   });
 });
 
+describe("back after a break", () => {
+  const RUNS = [
+    { id: "a", bot: "A", place: "", state: "running" },
+    { id: "b", bot: "B", place: "", state: "running" },
+  ];
+  const tell = (h: Harness, message: object) => act(() => h.socket().deliver(JSON.stringify(message)));
+  const list = (h: Harness, selected: string) => tell(h, { type: "runs", selected, runs: RUNS });
+  const status = (h: Harness, runId: string) =>
+    tell(h, { type: "status", runId, cards: [], ask: { id: 7, kind: "text", prompt: "Which?", choices: [] } });
+  const breakOff = (h: Harness) => {
+    act(() => h.socket().close());
+    act(() => vi.advanceTimersByTime(500));
+    act(() => h.socket().open());
+  };
+
+  test("the run the user had picked is asked for again, and the host's own choice is not shown", () => {
+    vi.useFakeTimers();
+    const h = harness();
+    act(() => h.socket().open());
+    list(h, "a");
+    act(() => h.api().pick("b"));
+    list(h, "b");
+    tell(h, { type: "state", run: "running" });
+    expect(h.api().ready).toBe(true);
+
+    breakOff(h);
+    expect(h.api().ready).toBe(false);
+    list(h, "a");
+    tell(h, { type: "state", run: "running" });
+    expect(h.socket().sent).toContain(JSON.stringify({ cmd: "select", run: "b" }));
+    expect(h.api().shownRun).toBe("b");
+    expect(h.api().ready).toBe(false);
+    list(h, "b");
+    tell(h, { type: "state", run: "running" });
+    expect(h.api().ready).toBe(true);
+    h.unmount();
+  });
+
+  test("a status the host no longer tells is dropped at its first heartbeat, and one it tells is kept", () => {
+    vi.useFakeTimers();
+    const h = harness();
+    act(() => h.socket().open());
+    status(h, "a");
+    status(h, "b");
+    tell(h, { type: "ping" });
+    expect(Object.keys(h.api().statuses)).toEqual(["a", "b"]);
+
+    breakOff(h);
+    status(h, "b");
+    expect(Object.keys(h.api().statuses).sort()).toEqual(["a", "b"]);
+    tell(h, { type: "ping" });
+    expect(Object.keys(h.api().statuses)).toEqual(["b"]);
+    h.unmount();
+  });
+});
+
 describe("sending", () => {
   test("commands go out as JSON once the socket is open", () => {
     const h = harness();

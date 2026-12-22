@@ -4,8 +4,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { Overview } from "./Overview";
 import { RunControls } from "./RunControls";
 import { StatusLine } from "./StatusLine";
-import { RETRY_MS, WaitCard } from "./WaitCard";
-import type { ControlCmd, RunEntry, RunState, RunStatusInfo } from "./types";
+import { LINGER_MS, useTurn, type Turn } from "./useTurn";
+import { RETRY_MS, YourTurn } from "./YourTurn";
+import type { ControlCmd, RunEntry, RunState, RunStatusInfo, StatusCard } from "./types";
 
 /** The parts of the stream screen: what each shows for a state, and what a touch on it sends. */
 
@@ -169,17 +170,73 @@ describe("the overview", () => {
   });
 });
 
-describe("the wait card", () => {
+const waits = (headline: string, caption: string | null = null): StatusCard => ({
+  plugin: "sdk", headline, done: 0, total: 0, facts: [], waits: true,
+  picture: caption === null ? null : { data: "Qg==", mime: "image/png", caption },
+});
+
+describe("your turn", () => {
   const ask = (kind: string, choices: string[] = []) => ({ id: 7, kind, prompt: "Which number?", choices });
-  function card(info: RunStatusInfo) {
+  function page(info: RunStatusInfo, props: { touch?: boolean; takesKeys?: boolean; picture?: boolean } = {}) {
     const answered: string[] = [];
-    render(createElement(WaitCard, { info, onAnswer: (id, value) => answered.push(`${id}=${value}`) }));
-    return answered;
+    const sent: ControlCmd[] = [];
+    render(createElement(YourTurn, {
+      info, bot: "Login", touch: true, backgroundInput: true, takesKeys: true, picture: true, ...props,
+      onAnswer: (id, value) => answered.push(`${id}=${value}`), send: (cmd) => sent.push(cmd), onClose: () => {},
+    }));
+    return { answered, sent };
+  }
+  const card = (info: RunStatusInfo) => page(info).answered;
+
+  function type(value: string) {
+    const input = find<HTMLInputElement>("#turn-text");
+    act(() => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, value);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
   }
 
-  test("shows nothing while the run waits on nobody", () => {
-    card({ cards: [{ plugin: "sdk", headline: "Farming", done: 1, total: 3, facts: [], picture: null, waits: false }], ask: null });
-    expect(host.querySelector(".wait-card")).toBeNull();
+  test("a wait's text is typed whole on the bot's screen, and the field empties", () => {
+    const { sent } = page({ cards: [waits("Type the code, then press Next.")], ask: null });
+    expect(find("h1").textContent).toBe("Type the code, then press Next.");
+    type("482913");
+    click(".answer button.main");
+    expect(sent).toEqual([{ cmd: "input", kind: "text", text: "482913" }]);
+    expect(find<HTMLInputElement>("#turn-text").value).toBe("");
+  });
+
+  test("nothing is typed before touches reach the bot, and what was typed stays", () => {
+    const { sent } = page({ cards: [waits("Type the code.")], ask: null }, { touch: false });
+    type("482913");
+    click(".answer button.main");
+    expect(sent).toEqual([]);
+    expect(find<HTMLInputElement>("#turn-text").value).toBe("482913");
+  });
+
+  test("a host that takes no keys is offered no field", () => {
+    page({ cards: [waits("Tap 45 on your phone.")], ask: null }, { takesKeys: false });
+    expect(host.querySelector(".answer")).toBeNull();
+  });
+
+  test("a picture is shown for its caption, and one of the screen only when the screen is not", () => {
+    page({ cards: [waits("Tap the number.", "45")], ask: null });
+    expect(find<HTMLImageElement>(".turn-picture").alt).toBe("45");
+    unmount();
+    page({ cards: [waits("Type the code.", "")], ask: null });
+    expect(host.querySelector(".turn-picture")).toBeNull();
+    unmount();
+    page({ cards: [waits("Type the code.", "")], ask: null }, { picture: false });
+    expect(host.querySelector(".turn-picture")).not.toBeNull();
+  });
+
+  test("a question is the title, unless the wait says more", () => {
+    page({ cards: [], ask: ask("text") });
+    expect(find("h1").textContent).toBe("Which number?");
+    expect(host.querySelector(".ask-prompt")).toBeNull();
+    unmount();
+    page({ cards: [waits("Look at your phone.")], ask: ask("text") });
+    expect(find("h1").textContent).toBe("Look at your phone.");
+    expect(find(".ask-prompt").textContent).toBe("Which number?");
   });
 
   test("a choice is answered once, whichever button is pressed after", () => {
@@ -208,5 +265,78 @@ describe("the wait card", () => {
     const answered = card({ cards: [], ask: ask("whole") });
     expect(find<HTMLButtonElement>(".answer button").disabled).toBe(true);
     expect(answered).toEqual([]);
+  });
+});
+
+describe("when the page of your turn is open", () => {
+  let turn: Turn;
+  let root: ReturnType<typeof createRoot>;
+  function Probe({ run, info }: { run: string; info: RunStatusInfo | undefined }) {
+    turn = useTurn(run, info);
+    return null;
+  }
+  const tells = (run: string, info: RunStatusInfo | undefined) =>
+    act(() => root.render(createElement(Probe, { run, info })));
+  const waiting = (headline: string): RunStatusInfo => ({ cards: [waits(headline)], ask: null });
+  const working = (): RunStatusInfo => ({ cards: [{ ...waits("Signing in"), waits: false }], ask: null });
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    root = createRoot(document.createElement("div"));
+    unmount = () => {
+      unmount = () => {};
+      act(() => root.unmount());
+      vi.useRealTimers();
+    };
+  });
+
+  test("it opens for a wait, stays through a blank frame and closes once the run goes on", () => {
+    tells("a", working());
+    expect(turn.open).toBe(false);
+    tells("a", waiting("Type the code."));
+    expect(turn.open).toBe(true);
+    tells("a", working());
+    act(() => vi.advanceTimersByTime(LINGER_MS / 2));
+    expect(turn.info?.cards[0].headline).toBe("Type the code.");
+    tells("a", working());
+    act(() => vi.advanceTimersByTime(LINGER_MS / 2));
+    expect(turn.open).toBe(false);
+    expect(turn.info).toBeNull();
+  });
+
+  test("once left it stays closed for that wait, opens again on asking, and for another wait", () => {
+    tells("a", waiting("Type the code."));
+    act(() => turn.leave());
+    tells("a", waiting("Type the code."));
+    expect(turn.open).toBe(false);
+    expect(turn.info).not.toBeNull();
+    act(() => turn.reopen());
+    expect(turn.open).toBe(true);
+    act(() => turn.leave());
+    tells("a", waiting("Tap 45."));
+    expect(turn.open).toBe(true);
+  });
+
+  test("a number sent again under the same words opens it again, one not read does not", () => {
+    const tap = (caption: string): RunStatusInfo => ({ cards: [waits("Tap the number.", caption)], ask: null });
+    tells("a", tap("45"));
+    act(() => turn.leave());
+    tells("a", tap(""));
+    expect(turn.open).toBe(false);
+    tells("a", tap("12"));
+    expect(turn.open).toBe(true);
+  });
+
+  test("an answered question closes its page at once", () => {
+    tells("a", { cards: [], ask: { id: 7, kind: "text", prompt: "Which number?", choices: [] } });
+    expect(turn.open).toBe(true);
+    tells("a", undefined);
+    expect(turn.open).toBe(false);
+  });
+
+  test("another run on screen takes the last one's page away at once", () => {
+    tells("a", waiting("Type the code."));
+    tells("b", working());
+    expect(turn.open).toBe(false);
   });
 });

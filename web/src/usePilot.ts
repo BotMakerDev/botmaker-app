@@ -90,6 +90,11 @@ export function usePilot(endpoint: Endpoint | null) {
   const shownRef = useRef<string | null>(null);
   /** The run the user asked for and the host has not answered with yet. */
   const pickedRef = useRef<string | null>(null);
+  /** The run the user picked last: a new socket starts on the host's own choice, so it is asked for again. */
+  const chosenRef = useRef<string | null>(null);
+  // Whether the host has said, on this socket, which run it shows and how that run stands: before that, arming would
+  // name a run it may not be showing.
+  const [ready, setReady] = useState(false);
   const runRef = useRef<RunState>("stopped");
 
   const frameRef = useRef<Frame | null>(null);
@@ -105,6 +110,7 @@ export function usePilot(endpoint: Endpoint | null) {
   const pick = useCallback(
     (run: string) => {
       pickedRef.current = run;
+      chosenRef.current = run;
       send({ cmd: "select", run });
     },
     [send],
@@ -131,6 +137,11 @@ export function usePilot(endpoint: Endpoint | null) {
     /** JPEG decodes started, and the newest one no later picture may be older than. */
     let decoding = 0;
     let drawn = 0;
+    /** The runs whose status this socket told, until its first heartbeat; null after it. */
+    let told: Set<string> | null = null;
+    /** Whether this socket's first list is still to come, and whether the user's run was asked for again on it. */
+    let unlisted = false;
+    let choosing = false;
 
     /** The live decoder and the rect its pictures map to, or null while this connection is on JPEG. */
     let video: { decoder: VideoDecoder; rect: Omit<VideoStreamInfo, "codec">; keyed: boolean } | null = null;
@@ -149,6 +160,7 @@ export function usePilot(endpoint: Endpoint | null) {
     setStatuses({});
     shownRef.current = null;
     pickedRef.current = null;
+    chosenRef.current = null;
     runRef.current = "stopped";
 
     const publish = (bitmap: Frame["bitmap"], rect: Omit<VideoStreamInfo, "codec">) => {
@@ -215,6 +227,7 @@ export function usePilot(endpoint: Endpoint | null) {
       wsRef.current = null;
       stopVideo();   // a decoder outliving its socket would decode into a frame nothing draws
       setReason(null);
+      setReady(false);
       setThumbs({});
       pickedRef.current = null;
       if (!old) return;
@@ -252,6 +265,9 @@ export function usePilot(endpoint: Endpoint | null) {
         setStatus("connected");
         setCloseNote(null);
         backoff = FIRST_BACKOFF_MS;
+        told = new Set();
+        unlisted = true;
+        choosing = false;
         // Studio replays the run's recent trace on every connect, so what was held before would arrive twice.
         setTrace([]);
         // Before anything else on the socket: what this client can decode. A server that predates this
@@ -324,10 +340,24 @@ export function usePilot(endpoint: Endpoint | null) {
         const why = typeof msg.reason === "string" && msg.reason ? msg.reason : null;
         setReason(why);
         if (why) blank();
+        if (!choosing) setReady(true);
       }
       else if (msg.type === "runs" && Array.isArray(msg.runs)) {
         const listed = msg.runs;
         const selected = typeof msg.selected === "string" ? msg.selected : null;
+        const chosen = chosenRef.current;
+        if (unlisted && chosen !== null && chosen !== selected && listed.some((run) => run.id === chosen)) {
+          // Back after a break: the host answers with the list again, and the run in between is never the shown one.
+          unlisted = false;
+          choosing = true;
+          setRuns(listed);
+          pickedRef.current = chosen;
+          ws.send(JSON.stringify({ cmd: "select", run: chosen }));
+          return;
+        }
+        unlisted = false;
+        if (choosing) blank();   // a picture that came meanwhile is the other run's
+        choosing = false;
         // Another run is shown, by the user's pick or by the host: what is on screen and in the log is the other
         // run's. A run that only ended (none shown now) keeps its log, to be read.
         const picked = selected !== null && selected === pickedRef.current;
@@ -352,13 +382,21 @@ export function usePilot(endpoint: Endpoint | null) {
         const id = msg.runId;
         const cards = Array.isArray(msg.cards) ? msg.cards : [];
         const ask = msg.ask && typeof msg.ask.id === "number" ? msg.ask : null;
+        told?.add(id);
         // No cards and no ask: the run told nothing more, or ended.
         setStatuses((held) => {
           const { [id]: _gone, ...rest } = held;
           return cards.length === 0 && ask === null ? rest : { ...rest, [id]: { cards, ask } };
         });
       }
-      else if (msg.type === "ping") watchForSilence();
+      else if (msg.type === "ping") {
+        watchForSilence();
+        // The host tells every status there is right after it opens, so one kept from before the break and not told
+        // by now is over: a question answered meanwhile, a wait that ended.
+        const now = told;
+        told = null;
+        if (now) setStatuses((held) => Object.fromEntries(Object.entries(held).filter(([id]) => now.has(id))));
+      }
       else if (msg.type === "video") {
         if (!msg.codec) stopVideo();
         else startVideo(ws, { codec: msg.codec, sx: msg.sx ?? 0, sy: msg.sy ?? 0, sw: msg.sw ?? 0, sh: msg.sh ?? 0 });
@@ -468,6 +506,6 @@ export function usePilot(endpoint: Endpoint | null) {
 
   return {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
-    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer,
+    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready,
   };
 }

@@ -26,8 +26,9 @@ import { UpdateLink } from "./UpdateLink";
 import { StatusLine, type MenuItem } from "./StatusLine";
 import { RunControls } from "./RunControls";
 import { Overview } from "./Overview";
-import { WaitCard } from "./WaitCard";
-import { statusOf } from "./status";
+import { YourTurn } from "./YourTurn";
+import { useTurn } from "./useTurn";
+import { leadCard, statusOf } from "./status";
 import { choosable, siblings } from "./runs";
 
 /** What the overlay says while the socket is not live. */
@@ -52,10 +53,10 @@ export function App() {
   const { available: updateAvailable, latest } = useAppUpdate();
   const {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
-    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer,
+    notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready,
   } = usePilot(endpoint);
-  const shownStatus = statusOf(statuses, shownRun);
   const connected = status === "connected";
+  const turn = useTurn(shownRun, statusOf(statuses, shownRun));
   useKeepAwake(connected);
   const [keyboard, setKeyboard] = useState(false);
   // Only a host that announced it takes keys gets a keyboard item; an older SDK never says so.
@@ -108,6 +109,19 @@ export function App() {
     setInteract(false);
   }, [shownRun]);
 
+  // A wait is done on the bot's screen, so its page arms Touch while it is open; a question has its own field. Not
+  // before the host shows that screen, or it refuses. Later, not now: a change of run disarms first (above), and the
+  // host is to hear both.
+  const byTouch = turn.open && turn.info?.ask === null && ready && !reason;
+  useEffect(() => {
+    if (!byTouch) return;
+    const timer = window.setTimeout(() => setInteract(true));
+    return () => {
+      window.clearTimeout(timer);
+      setInteract(false);
+    };
+  }, [byTouch, turn.key]);
+
   useEffect(() => {
     if (!overviewShown) {
       setOverview(false);
@@ -146,10 +160,11 @@ export function App() {
     [pick],
   );
 
-  // Back closes the innermost thing: the menu, the overview, the keyboard, the log, then the connection.
+  // Back closes the innermost thing: the menu, the overview, your turn, the keyboard, the log, then the connection.
   useBack(endpoint !== null, () => {
     if (menuOpen) setMenuOpen(false);
     else if (overviewShown) setOverview(false);
+    else if (turn.open) turn.leave();
     else if (keyboard) setKeyboard(false);
     else if (logOpen) setLogOpen(false);
     else disconnect();
@@ -202,8 +217,22 @@ export function App() {
   return (
     <div className="app">
       {updateBanner}
-      <div className="screen">
-        <StatusLine
+      <div className={turn.open ? "screen with-turn" : "screen"}>
+        {turn.open && turn.info && (
+          <YourTurn
+            key={turn.key}
+            info={turn.info}
+            bot={runs.find((run) => run.id === shownRun)?.bot ?? ""}
+            touch={interact}
+            backgroundInput={backgroundInput}
+            takesKeys={takesKeys}
+            picture={!reason}
+            onAnswer={answer}
+            send={send}
+            onClose={turn.leave}
+          />
+        )}
+        {!turn.open && <StatusLine
           status={status}
           runState={runState}
           reason={reason}
@@ -214,7 +243,7 @@ export function App() {
           menu={menu}
           menuOpen={menuOpen}
           onMenu={setMenuOpen}
-        />
+        />}
 
         <div className="stage">
           <Renderer
@@ -227,8 +256,12 @@ export function App() {
             {...gestures}
           />
           {connected && reason && <div className="no-picture">{reason}</div>}
-          {connected && shownStatus && <WaitCard info={shownStatus} onAnswer={answer} />}
-          {interact && (
+          {turn.info && !turn.open && (
+            <button className="turn-bar" onClick={turn.reopen}>
+              <b>Your turn</b> <span>{leadCard(turn.info)?.waits ? leadCard(turn.info)!.headline : turn.info.ask?.prompt}</span>
+            </button>
+          )}
+          {interact && !turn.open && (
             <div className="touch-badge">
               ✋ Touch controls the PC
               {!backgroundInput && <small>moves the computer’s real cursor</small>}
@@ -241,7 +274,7 @@ export function App() {
               ))}
             </div>
           )}
-          {keyboard && interact && <KeyboardBar send={send} onClose={() => setKeyboard(false)} />}
+          {keyboard && interact && !turn.open && <KeyboardBar send={send} onClose={() => setKeyboard(false)} />}
           {notice && <div className="notice">{notice}</div>}
           {status !== "connected" && (
             <div className="reconnect-overlay">
@@ -259,14 +292,14 @@ export function App() {
           {logOpen && <LogDrawer lines={trace} onClear={clearTrace} onClose={() => setLogOpen(false)} />}
         </div>
 
-        <RunControls
+        {!turn.open && <RunControls
           connected={connected}
           runState={runState}
           shownRun={shownRun}
           send={send}
           touch={interact}
           onTouch={() => setInteract((v) => !v)}
-        />
+        />}
       </div>
       {overviewShown && (
         <Overview

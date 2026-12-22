@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ControlCmd, Frame, RunEntry, RunStatusInfo } from "./types";
 import { byBot, counts, tileName } from "./runs";
 import { leadCard, waiting, waitingFirst } from "./status";
-import { Card } from "./WaitCard";
+import { Card } from "./Card";
 
 /** How often the shown run's tile is redrawn from this phone's own picture. */
 const OWN_TILE_MS = 500;
@@ -64,7 +64,7 @@ export function Overview({ runs, shownRun, thumbs, statuses, frameRef, send, onP
                     <span className={`dot ${run.state}`} />
                     {tileName(run)}
                   </span>
-                  {card && <Card card={card} small />}
+                  {card && <Card card={card} />}
                 </button>
               );
             })}

@@ -6,6 +6,14 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+### Changed
+
+- **A run that waits on you has a page of its own**, *Your turn*: what to do, a field whose text is typed on the bot's
+  screen, and that screen whole below it with Touch already on. The card it replaces lay over the field to fill. *Live*
+  leaves the page, and a bar on the live screen brings it back.
+
 ## [0.10.0] — 2026-12-22
 
 ### Changed
