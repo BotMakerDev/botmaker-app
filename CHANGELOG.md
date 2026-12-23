@@ -6,6 +6,13 @@ notes (`tools/changelog-section.sh`), and the release refuses a version with no 
 Sections are `## [x.y.z] — YYYY-MM-DD`, newest first. Releases up to 0.5.0 have their notes on their GitHub
 Release only.
 
+## [Unreleased]
+
+### Added
+
+- The app understands a parameter its PC draws in its own editor: its pictures, what was kept or refused, and that it
+  is asked for again when the connection comes back. No screen shows it yet.
+
 ## [0.12.0] — 2026-12-22
 
 ### Added

@@ -26,7 +26,7 @@ import type { Endpoint, TelemetryEvent, TraceLine } from "./types";
 const GOLDEN_PATH = join(process.cwd(), "src", "wire-golden.json");
 
 /** Update together with `GOLDEN_SHA256` in the Studio repo's `TelemetryWireContractTest`. */
-const GOLDEN_SHA256 = "f4f62585d8718d6da50a2dca79f26fdd799575b72db824d8ef70f78cf601a94a";
+const GOLDEN_SHA256 = "eac1cc16684910f8fd952b1016f0396055cc6185862fb56eb2ef5a04ab6d3272";
 
 const CORPUS = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, Record<string, unknown>>;
 
@@ -417,6 +417,31 @@ describe("what the client makes of the PC's bots", () => {
     tell("started");
     expect(h.api().setup).toMatchObject({ starting: null, refused: null });
     expect(h.api().startedRun).toBe(CORPUS["started"].runId);
+    h.unmount();
+  });
+
+  test("a parameter open in its own editor follows what the PC says of it", () => {
+    const ROUTE = "com.me:farmer#ROUTE";
+    const { h, tell, sent } = onFarmer();
+    tell("params");
+    expect(h.api().setup.params?.find((param) => param.key === ROUTE)?.kind).toBe("picker");
+    sent();
+    act(() => h.api().openPicker(FARMER, ROUTE, { width: 360, height: 640, scale: 2.6, dark: true }));
+    expect(sent()).toMatchObject([{ cmd: "open-picker", bot: FARMER, param: ROUTE }]);
+    tell("picker.opening");
+    expect(h.api().picker?.phase).toBe("opening");
+    tell("picker.open");
+    expect(h.api().picker?.phase).toBe("open");
+    tell("picker.saved");
+    expect(h.api().picker?.note).toEqual({ kind: "saved", why: null });
+    tell("picker.refused");
+    expect(h.api().picker?.note).toEqual({ kind: "refused", why: CORPUS["picker.refused"].why });
+    tell("picker.said");
+    expect(h.api().picker?.note).toEqual({ kind: "said", why: CORPUS["picker.said"].why });
+    tell("picker.ended");
+    expect(h.api().picker).toMatchObject({ phase: "ended", why: CORPUS["picker.ended"].why });
+    act(() => h.api().showBot(null));
+    expect(h.api().picker).toBeNull();
     h.unmount();
   });
 

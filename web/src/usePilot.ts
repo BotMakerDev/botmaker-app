@@ -5,6 +5,7 @@ import type {
 } from "./types";
 import { NO_SETUP, type BotSetup } from "./botSetup";
 import { wsUrl } from "./config";
+import { PickerSession, TAG_PICKER, type Picker, type PickerPage } from "./picker";
 import { registerPush } from "./push";
 import { RELAY_NOTES, RelaySocket } from "./relaySocket";
 
@@ -50,6 +51,9 @@ function canDecodeH264(): boolean {
  * a session it can encode; the server then announces the stream with a `video` message — carrying the surface
  * rect *once*, since it no longer changes per frame — and every binary message after that is one tagged access
  * unit for the decoder.
+ *
+ * A third kind of picture comes beside either: a parameter's own editor, tagged `TAG_PICKER` and handed to the
+ * `PickerSession` before the two paths are told apart.
  *
  * Both paths end in the same `frameRef`, holding a thing `drawImage` accepts and `.close()` releases, so the
  * renderer, the fit maths and the Interact coordinate mapping are identical either way. **Every** failure of
@@ -111,6 +115,10 @@ export function usePilot(endpoint: Endpoint | null) {
     if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(cmd));
   }, []);
 
+  // The parameter open in its own editor, and what keeps it across this phone's sockets.
+  const [picker, setPicker] = useState<Picker | null>(null);
+  const [picking] = useState(() => new PickerSession(setPicker, send, setNotice));
+
   /** Asks the host to show this phone, and only this phone, another run. */
   const pick = useCallback(
     (run: string) => {
@@ -127,10 +135,15 @@ export function usePilot(endpoint: Endpoint | null) {
   const showBot = useCallback(
     (bot: string | null) => {
       setSetup((held) => ({ ...held, bot, params: null, refused: null, asking: bot !== null }));
+      picking.leave(bot);
       if (bot !== null) send({ cmd: "params", bot });
     },
-    [send],
+    [send, picking],
   );
+
+  /** Opens a parameter of a bot in its own editor, drawn by the PC on a page of this size. */
+  const openPicker = useCallback(
+    (bot: string, param: string, page: PickerPage) => picking.open(bot, param, page), [picking]);
 
   /** Sets a parameter of a bot; no value puts the author's back. The host's `params` says what it now is. */
   const setParam = useCallback(
@@ -262,6 +275,7 @@ export function usePilot(endpoint: Endpoint | null) {
       setReady(false);
       setThumbs({});
       setSetup(NO_SETUP);   // the host tells its bots again; what it had yet to answer it never will
+      picking.lost();
       pickedRef.current = null;
       if (!old) return;
       old.onopen = old.onclose = old.onerror = old.onmessage = null;
@@ -307,6 +321,7 @@ export function usePilot(endpoint: Endpoint | null) {
         // ignores the command, and a client that never sends it is served JPEG — so neither end needs a
         // version number.
         ws.send(JSON.stringify({ cmd: "hello", accept: canDecodeH264() ? ["h264"] : [] }));
+        picking.connected();
       };
       ws.onclose = (ev) => {
         release();
@@ -359,6 +374,9 @@ export function usePilot(endpoint: Endpoint | null) {
         bot?: string;
         params?: BotParam[] | null;
         refused?: string | null;
+        param?: string;
+        state?: string;
+        why?: string | null;
       };
       try {
         msg = JSON.parse(text);
@@ -443,6 +461,7 @@ export function usePilot(endpoint: Endpoint | null) {
         if (typeof msg.runId === "string") setStartedRun(msg.runId);
         else if (refused) setNotice(refused);   // the user may have left the bot's page since
       }
+      else if (msg.type === "picker") picking.heard(msg);
       else if (msg.type === "ping") {
         watchForSilence();
         // The host tells every status there is right after it opens, so one kept from before the break and not told
@@ -477,15 +496,21 @@ export function usePilot(endpoint: Endpoint | null) {
     };
 
     /**
-     * A binary message is H.264 while a decoder is running, and a JPEG frame otherwise. The decoder's presence
-     * is the discriminator rather than the tag byte, because the tag exists only on the newer payload — the
+     * A binary message is a parameter's own editor when tagged so: a JPEG frame starts with its surface's x, whose
+     * first byte is 0, or 255 left of the main screen. Else it is H.264 while a decoder is running, and a JPEG
+     * frame otherwise. The decoder's presence is the discriminator rather than the tag byte, because the tag exists only on the newer payload — the
      * JPEG framing is unchanged from builds this server still has to serve. The tag is checked all the same:
      * the `video` message that starts a stream arrives on the same ordered socket as the packets it describes,
      * so a mismatch is not a race, it is a bug.
      */
     const handleBinary = (ws: WebSocket, buf: ArrayBuffer) => {
+      if (buf.byteLength === 0) return;
+      const tag = new Uint8Array(buf, 0, 1)[0];
+      if (tag === TAG_PICKER) {
+        picking.picture(buf);
+        return;
+      }
       if (video) {
-        const tag = new Uint8Array(buf, 0, 1)[0];
         if (tag !== TAG_H264 && tag !== TAG_H264_KEY) return;
         // A delta means nothing to a decoder that has not had its keyframe, and would only make it fail.
         if (tag === TAG_H264_KEY) video.keyed = true;
@@ -542,13 +567,14 @@ export function usePilot(endpoint: Endpoint | null) {
       document.removeEventListener("visibilitychange", onVisibility);
       window.removeEventListener("online", onOnline);
       window.removeEventListener("offline", suspend);
+      picking.leave(null);   // said while there is still a socket to say it on
       release();
       blank();
       setStatus("closed");
       setTrace([]);
       setInputKinds([]);
     };
-  }, [endpoint]);
+  }, [endpoint, picking]);
 
   useEffect(() => {
     if (notice === null) return;
@@ -561,6 +587,6 @@ export function usePilot(endpoint: Endpoint | null) {
   return {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
     notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready, setup, showBot, setParam, startBot,
-    startedRun,
+    startedRun, picker, openPicker, picking,
   };
 }

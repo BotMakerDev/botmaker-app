@@ -254,6 +254,17 @@
         "value": null,
         "java": "List.of(\"north\")",
         "changed": false
+      },
+      {
+        "key": "com.me:farmer#ROUTE",
+        "group": "Farming",
+        "name": "route",
+        "description": "",
+        "kind": "picker",
+        "choices": [],
+        "value": null,
+        "java": "List.of(Stop.MINE, Stop.TOWN)",
+        "changed": false
       }
     ],
     "refused": null
@@ -275,5 +286,47 @@
     "bot": "/home/me/BotMakerProjects/Farmer",
     "runId": null,
     "refused": "Farmer is running already."
+  },
+  "picker.opening": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "opening",
+    "why": null
+  },
+  "picker.open": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "open",
+    "why": null
+  },
+  "picker.saved": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "saved",
+    "why": null
+  },
+  "picker.refused": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "refused",
+    "why": "route was changed on the computer meanwhile."
+  },
+  "picker.said": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "said",
+    "why": "That opens on the computer only."
+  },
+  "picker.ended": {
+    "type": "picker",
+    "bot": "/home/me/BotMakerProjects/Farmer",
+    "param": "com.me:farmer#ROUTE",
+    "state": "ended",
+    "why": "Two pickers are already open on this computer."
   }
 }

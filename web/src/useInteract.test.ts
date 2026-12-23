@@ -90,6 +90,8 @@ function inputs(h: Harness): InputCmd[] {
 beforeEach(() => {
   globalThis.IS_REACT_ACT_ENVIRONMENT = true;
   window.devicePixelRatio = 2;
+  // The time between two events decides when a release goes out: only a test moves the clock.
+  vi.useFakeTimers();
 });
 
 afterEach(() => {
@@ -197,7 +199,6 @@ describe("tap versus drag", () => {
   });
 
   test("moves are throttled to the frame cadence, but the promoting move is never dropped", () => {
-    vi.useFakeTimers();
     vi.setSystemTime(1_000_000);
     const h = harness();
     h.handlers.onPointerDown(pointer(h, 110, 105));
@@ -220,7 +221,6 @@ describe("tap versus drag", () => {
   });
 
   test("a flick over before the drag started is sent as a drag that lasts as long", () => {
-    vi.useFakeTimers();
     const h = harness();
     h.handlers.onPointerDown(pointer(h, 110, 105));
     vi.advanceTimersByTime(60);
@@ -232,7 +232,6 @@ describe("tap versus drag", () => {
   });
 
   test("a finger that moved at once and then holds still starts its drag when the grace ends", () => {
-    vi.useFakeTimers();
     const h = harness();
     h.handlers.onPointerDown(pointer(h, 110, 105));
     h.handlers.onPointerMove(pointer(h, 200, 105));
@@ -243,7 +242,6 @@ describe("tap versus drag", () => {
   });
 
   test("a finger held still keeps telling the host, until it lifts", () => {
-    vi.useFakeTimers();
     const h = harness();
     press(h, 110, 105);
     h.handlers.onPointerMove(pointer(h, 300, 105));

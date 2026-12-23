@@ -606,6 +606,68 @@ describe("the H.264 stream", () => {
     plain.unmount();
   });
 
+  /** A parameter's own editor, opened, with a picture of it as `PhonePicker` frames one. */
+  function picking(h: Harness): ArrayBuffer {
+    const heard = (state: string) =>
+      act(() => h.socket().deliver(JSON.stringify({ type: "picker", bot: "farmer", param: "ROUTE", state, why: null })));
+    act(() => h.api().openPicker("farmer", "ROUTE", { width: 360, height: 640, scale: 2, dark: false }));
+    heard("opening");
+    heard("open");
+    const facts = new TextEncoder().encode('{"picture":7,"width":360,"height":640,"title":"","hidden":false,"fields":[]}');
+    const buf = new ArrayBuffer(5 + facts.length + 3);
+    new DataView(buf).setUint8(0, 4);
+    new DataView(buf).setInt32(1, facts.length);
+    new Uint8Array(buf).set(facts, 5);
+    return buf;
+  }
+
+  test("a parameter's picture is told from a run's, playing as video or as JPEG", async () => {
+    const { h, dec } = streaming();
+    act(() => h.socket().deliver(unit(true)));
+    act(() => { dec.emit(); });
+    const playing = h.api().frameRef.current;
+    const picture = picking(h);
+    act(() => h.socket().deliver(picture));
+    const shown = decoder.finish(decoder.pending.length - 1);
+    await settle();
+    expect(dec.chunks).toHaveLength(1);
+    expect(dec.closed).toBe(false);
+    expect(h.api().frameRef.current).toBe(playing);
+    expect(h.api().picking.pictureRef.current).toBe(shown);
+    expect(h.socket().sent[h.socket().sent.length - 1]).toBe('{"cmd":"seen-picture","picture":7}');
+
+    act(() => h.socket().deliver(JSON.stringify({ type: "video", codec: null })));
+    act(() => h.socket().deliver(frame(0, 0, 10, 10)));
+    const run = decoder.finish(decoder.pending.length - 1);
+    await settle();
+    act(() => h.socket().deliver(picture));
+    decoder.finish(decoder.pending.length - 1);
+    await settle();
+    expect(h.api().frameRef.current!.bitmap).toBe(run as unknown as ImageBitmap);
+    h.unmount();
+  });
+
+  test("a parameter open when the line dropped is asked for again, after the hello", () => {
+    vi.useFakeTimers();
+    try {
+      const { h } = streaming();
+      picking(h);
+      const asked = h.socket().sent.find((text) => text.includes("open-picker"));
+      const old = h.socket();
+      act(() => old.close(1006, ""));
+      expect(h.api().picker?.phase).toBe("opening");
+      act(() => { vi.advanceTimersByTime(1000); });
+      expect(h.socket()).not.toBe(old);
+      act(() => h.socket().open());
+      expect(h.socket().sent.slice(0, 2)).toEqual(['{"cmd":"hello","accept":["h264"]}', asked]);
+      const last = h.socket();
+      h.unmount();
+      expect(last.sent[last.sent.length - 1]).toBe('{"cmd":"close-picker","done":true}');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   test("the video message configures the decoder and is the only place the surface rect comes from", () => {
     const { h, dec } = streaming();
     expect(dec.configured).toEqual({ codec: "avc1.42E01E", optimizeForLatency: true });

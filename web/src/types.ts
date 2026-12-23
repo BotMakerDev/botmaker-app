@@ -97,6 +97,7 @@ export type ControlCmd =
   | HelloCmd
   | AnswerCmd
   | BotCmd
+  | PickerCmd
   | InputCmd
   | KeyCmd
   | TextCmd;
@@ -126,6 +127,22 @@ export type BotCmd =
   | { cmd: "params" | "start-bot"; bot: string }
   | { cmd: "set"; bot: string; param: string; value?: string };
 
+/**
+ * A parameter of kind "picker" opened in its own editor, drawn by the PC on a page of this phone's size, and what the
+ * user does there; one is open at a time. `x` and `y` are in the page's points, `field` and `picture` numbers the PC
+ * gave. `phone` names this page of the app across its sockets. `done`: the bot's page was left too.
+ */
+export type PickerCmd =
+  | {
+    cmd: "open-picker"; bot: string; param: string; width: number; height: number; scale: number; dark: boolean;
+    phone: string;
+  }
+  | { cmd: "finger"; do: "down" | "move" | "up" | "cancel"; x: number; y: number }
+  | { cmd: "typed"; field: number; text: string }
+  | { cmd: "picker-back" }
+  | { cmd: "seen-picture"; picture: number }
+  | { cmd: "close-picker"; done?: boolean };
+
 /** One bot of the PC. `id` is the host's own and means nothing to the phone but to send it back. */
 export interface BotEntry {
   id: string;
@@ -133,8 +150,8 @@ export interface BotEntry {
 }
 
 /**
- * One parameter of a bot. `kind` is "text", "whole", "number", "yes-no", "choice", "secret" or "pc-only", and any
- * other is set on the PC only. `value` is what a person would type for it, null when no control can show it; `java`
+ * One parameter of a bot. `kind` is "text", "whole", "number", "yes-no", "choice", "secret", "picker" (its own editor,
+ * drawn by the PC) or "pc-only", and any other is set on the PC only. `value` is what a person would type for it, null when no control can show it; `java`
  * is how the bot has it, "" for a secret. `changed`: this PC keeps another value than the author's.
  */
 export interface BotParam {
