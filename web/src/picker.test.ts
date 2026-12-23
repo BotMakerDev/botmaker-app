@@ -219,6 +219,17 @@ describe("a parameter open in its own editor", () => {
     expect((sent()[0] as { phone: string }).phone).toBe((again as { phone: string }).phone);
   });
 
+  test("keeps the row's last picture while it is asked for at another size", async () => {
+    const { picking, shown, sent, first } = await opened();
+    picking.picture(message(facts(2)));
+    picking.open(FARMER, ROUTE, { ...PAGE, width: 640, height: 360 });
+    expect(shown()).toMatchObject({ phase: "opening", page: { width: 640 }, facts: facts(1) });
+    expect(picking.pictureRef.current).toBe(first);
+    expect(first.closed).toBe(false);
+    expect(sent()).toMatchObject([{ cmd: "open-picker", width: 640 }]);
+    expect((await decoded(1)).closed).toBe(true);   // of the old size
+  });
+
   test("asks for nothing on a socket when none is open", () => {
     const { picking, sent } = session();
     picking.connected();
@@ -244,9 +255,10 @@ describe("a parameter open in its own editor", () => {
     picking.close();
     picking.open(FARMER, ROUTE, PAGE);
     hears("ended");
+    expect(shown()!.phase).toBe("opening");   // never ended for a moment, on which its page would leave
     hears("opening");
-    expect(shown()!.phase).toBe("opening");
     hears("ended");
+    expect(shown()!.phase).toBe("opening");
     hears("open");
     expect(shown()).toMatchObject({ phase: "open", why: null });
   });

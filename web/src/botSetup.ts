@@ -44,6 +44,22 @@ export function byGroup(params: BotParam[]): { group: string; params: BotParam[]
   return groups;
 }
 
+/** A parameter's name as it is read: `twoStepWays` and `TWO_STEP_WAYS` are both "Two step ways". */
+export function nameInWords(name: string): string {
+  const words = name.replace(/([\p{Ll}\d])(\p{Lu})/gu, "$1 $2").replace(/(\p{Lu})(\p{Lu}\p{Ll})/gu, "$1 $2")
+    .split(/[\s_]+/).filter(Boolean);
+  // Capitals within a mixed name are an abbreviation: `gameURL`.
+  const shouted = name === name.toUpperCase();
+  const read = words.map((word) => !shouted && word.length > 1 && word === word.toUpperCase() ? word : word.toLowerCase())
+    .join(" ");
+  return read.charAt(0).toUpperCase() + read.slice(1);
+}
+
+/** What a parameter is set to, of one no control here shows. Never its Java. */
+export function valueInWords({ words, changed }: BotParam): string {
+  return words ?? (changed ? "Set by you" : "As its author set it");
+}
+
 /** Whether the host could take `draft` for `param`. It has the last word; this only keeps a sure refusal unsent. */
 export function takes(param: BotParam, draft: string): boolean {
   if (param.kind === "whole") return answers("whole", draft);

@@ -58,4 +58,31 @@ describe("the back action", () => {
     await settle();
     expect(window.history.state).toEqual(before);
   });
+
+  test("the APK asks the page: it closes one thing a time, and says when nothing is left", async () => {
+    let layers = 2;
+    const root = createRoot(document.createElement("div"));
+    function Probe() {
+      useBack(layers > 0, () => {
+        layers--;
+        root.render(createElement(Probe));
+      });
+      return null;
+    }
+    const before = window.history.state;
+    act(() => root.render(createElement(Probe)));
+    await settle();
+
+    expect(window.botmakerBack?.()).toBe(true);
+    await settle();
+    expect(layers).toBe(1);
+
+    expect(window.botmakerBack?.()).toBe(true);
+    await settle();
+    expect(layers).toBe(0);
+    expect(window.history.state).toEqual(before);
+
+    expect(window.botmakerBack?.()).toBe(false);
+    act(() => root.unmount());
+  });
 });

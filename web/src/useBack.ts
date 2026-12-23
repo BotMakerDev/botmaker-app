@@ -36,6 +36,21 @@ window.addEventListener("popstate", () => {
   syncSoon();
 });
 
+declare global {
+  interface Window {
+    /** Closes what is on top; false when nothing is open. `MainActivity.java` calls it by this name. */
+    botmakerBack?: () => boolean;
+  }
+}
+
+// The APK asks here and does not step through history: Chrome's own Back passes over an entry the page added with no
+// touch before it, which is every one put back after a Back, so the second Back would leave the app.
+window.botmakerBack = () => {
+  const top = open[open.length - 1];
+  top?.close();
+  return top !== undefined;
+};
+
 /**
  * Makes the system back action (Android's gesture or button, a browser's Back) close what is open instead of
  * leaving the app. `onBack` closes one thing; while `isOpen` stays true, the next Back calls it again.

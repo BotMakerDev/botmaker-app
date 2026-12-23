@@ -230,6 +230,7 @@
         "kind": "whole",
         "choices": [],
         "value": "3",
+        "words": null,
         "java": "3",
         "changed": true
       },
@@ -241,6 +242,7 @@
         "kind": "choice",
         "choices": ["FAST", "SLOW"],
         "value": "SLOW",
+        "words": null,
         "java": "Pace.SLOW",
         "changed": false
       },
@@ -252,7 +254,8 @@
         "kind": "pc-only",
         "choices": [],
         "value": null,
-        "java": "List.of(\"north\")",
+        "words": null,
+        "java": "places()",
         "changed": false
       },
       {
@@ -263,6 +266,7 @@
         "kind": "picker",
         "choices": [],
         "value": null,
+        "words": "Mine, Town",
         "java": "List.of(Stop.MINE, Stop.TOWN)",
         "changed": false
       }

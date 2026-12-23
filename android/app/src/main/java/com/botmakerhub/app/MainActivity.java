@@ -7,7 +7,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.Window;
 import android.view.WindowManager;
-import android.webkit.WebView;
 
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
@@ -36,18 +35,17 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         createWaitingChannel();
 
-        // Back steps through what the web app has open (useBack.ts) before it leaves the app.
+        // Back closes what the web app has open (useBack.ts) before it leaves the app. The page is asked, not the
+        // WebView's history: that passes over what the page added to it with no touch before.
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
-                WebView web = getBridge().getWebView();
-                if (web.canGoBack()) {
-                    web.goBack();
-                    return;
-                }
-                setEnabled(false);
-                getOnBackPressedDispatcher().onBackPressed();
-                setEnabled(true);
+                getBridge().getWebView().evaluateJavascript("window.botmakerBack?.() === true", closed -> {
+                    if ("true".equals(closed)) return;
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                });
             }
         });
 

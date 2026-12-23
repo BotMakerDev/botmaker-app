@@ -10,8 +10,19 @@ Release only.
 
 ### Added
 
-- The app understands a parameter its PC draws in its own editor: its pictures, what was kept or refused, and that it
-  is asked for again when the connection comes back. No screen shows it yet.
+- **Any parameter but a secret is set from the phone.** One the phone has no control for has a **Set** button, which
+  opens its own editor as the PC draws it: tap, scroll and drag on it, type in its fields, zoom with two fingers. The PC
+  keeps each change as you go. It needs the next BotMaker on the PC.
+- A lost connection greys the editor and opens it again when it is back.
+
+### Changed
+
+- A bot's page says a value in words where it showed the bot's Java, and writes a parameter's name as words: *Two step
+  ways*.
+
+### Fixed
+
+- Android's Back closes one thing after another. A second Back in a row left the app with something still open.
 
 ## [0.12.0] — 2026-12-22
 

@@ -311,6 +311,7 @@ body {
   border: 1px solid var(--accent);
   color: var(--fg);
   pointer-events: none;
+  z-index: 5;   /* over a bot's page: it may tell of the parameter just left */
 }
 .controls {
   display: flex;
@@ -596,10 +597,9 @@ body {
 .bot-name { margin: 4px 0 0; font-size: 22px; }
 .param { padding: 10px 0; border-bottom: 1px solid var(--line-soft); }
 .param small { display: block; margin-top: 2px; color: var(--muted); }
-.param code { font-family: var(--font-mono); font-size: 12px; overflow-wrap: anywhere; }
-.param-java { margin: 6px 0 0; }
-.param-name { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.param-name button {
+.param-value { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.param-value.unsaid { color: var(--muted); font-style: italic; }
+.param-undo {
   min-height: 36px;
   padding: 0;
   border: none;
@@ -612,13 +612,116 @@ body {
 .param .answer button, .param .answer input, .param .answer select { min-height: 44px; }
 .bot-start {
   position: sticky;
-  bottom: 0;
-  padding: 12px 0 max(12px, env(safe-area-inset-bottom));
+  /* Down over the overlay's own padding, where the rows would show again below it. */
+  bottom: calc(-1 * max(16px, env(safe-area-inset-bottom)));
+  padding: 12px 0 max(16px, env(safe-area-inset-bottom));
   background: var(--bg);
 }
 .bot-start p { margin: 0 0 8px; color: var(--error); overflow-wrap: anywhere; white-space: pre-line; }
 .bot-start button.main { width: 100%; min-height: 48px; }
 .bot-start button:disabled { opacity: 0.5; }
+
+/* --- A parameter's own editor: the PC's picture of it, as wide as the phone --- */
+.picker {
+  position: absolute;
+  inset: 0;
+  z-index: 4;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+}
+.picker .overview-bar { flex: none; padding: 0 14px; }
+.picker-tag { font-size: 13px; font-weight: 600; color: var(--running); }
+.picker-tag.bad { color: var(--error); }
+.picker-title { flex: none; padding: 0 14px 12px; border-bottom: 1px solid var(--line-soft); }
+.picker-title h1 { margin: 0; font-size: 22px; line-height: 1.2; overflow-wrap: anywhere; }
+.picker-title p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.picker-line {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 4px solid var(--line-soft);
+  background: var(--panel);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.picker-line.wait { border-color: var(--amber); }
+.picker-line.bad { border-color: var(--error); }
+/* The grey of the PC's own page, so the picture has no edge. */
+.picker-stage {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  background: #f4f4f4;
+  touch-action: none;
+}
+@media (prefers-color-scheme: dark) { .picker-stage { background: #313131; } }
+.picker-sheet { position: absolute; left: 50%; transform: translateX(-50%); }
+.picker-sheet canvas { display: block; width: 100%; height: 100%; transform-origin: 0 0; touch-action: none; }
+.picker-stage.stale .picker-sheet { filter: grayscale(1); opacity: 0.35; }
+.picker-words {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 28px;
+  background: var(--bg);
+  text-align: center;
+}
+.picker-words p { margin: 0; color: var(--muted); font-size: 13px; }
+.picker-wheel {
+  width: 32px;
+  height: 32px;
+  border: 3px solid var(--line-soft);
+  border-top-color: var(--accent);
+  border-radius: 50%;
+  animation: picker-turn 1s linear infinite;
+}
+@keyframes picker-turn { to { transform: rotate(1turn); } }
+.picker-type {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--bg);
+}
+.picker-type small { flex-basis: 100%; color: var(--error); }
+/* 16px: a smaller field makes the phone zoom the page to it. */
+.picker-type input, .picker-type textarea {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+  font-size: 16px;
+}
+.picker-line button, .picker-words button, .picker-type button {
+  flex: none;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 1px solid var(--amber);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--fg);
+  font: inherit;
+}
+.picker-type button { border-color: var(--accent); background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.picker-type button:disabled { opacity: 0.5; }
 
 /* --- Log drawer:the run's trace, a sheet over the lower half of the stage --- */
 .log-drawer {

@@ -114,12 +114,21 @@ export class PickerSession {
     private readonly notice: (text: string) => void,
   ) {}
 
+  /** Asks for a row, or for the one shown at another size: that one's last picture stays until the next. */
   open(bot: string, param: string, page: PickerPage) {
     this.leave(bot);
-    this.blank();
+    const again = this.picker?.bot === bot && this.picker.param === param;
+    if (again) this.turn++;
+    else this.blank();
     this.drawing = bot;
-    this.become({ bot, param, page, phase: "opening", why: null, note: null, facts: null });
+    const facts = again ? this.picker!.facts : null;
+    this.become({ bot, param, page, phase: "opening", why: null, note: null, facts });
     this.ask();
+  }
+
+  /** Whether a row is shown, however far the PC is with it. */
+  get showing(): boolean {
+    return this.picker !== null;
   }
 
   /** Closes the row; the PC keeps what draws, for the bot's next one. */
@@ -174,6 +183,8 @@ export class PickerSession {
       // A row closed since: that its last change was kept is no news, that it was not is.
       if (why !== null && (state === "refused" || state === "ended")) this.notice(why);
     } else if (state === "ended") {
+      // The first opening's: one that cannot be opened says why, and one not drawn yet has nothing to close it by.
+      if (held.phase === "opening" && why === null) return;
       this.turn++;
       this.become({ ...held, phase: "ended", why });
     } else if (state === "saved" || state === "refused" || state === "said") {

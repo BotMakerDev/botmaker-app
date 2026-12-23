@@ -60,7 +60,10 @@ buttons below it: **Start/Stop**, **Pause/Resume** and **Touch**. In landscape t
 picture. The menu holds **Overlays**, **Keys** (with Touch armed), **Log**, **Fit** and **Disconnect**.
 
 **▶ Start a bot**, shown while nothing runs, and *Bots on this PC* in the menu list the PC's bots. A bot's page sets its
-parameters (text, numbers, yes or no, choices; the rest is shown and set on the PC) and starts it.
+parameters and starts it. Text, numbers, yes or no and choices have a control of the phone. Any other says its value in
+a few words beside **Set**, which opens the parameter's own editor: the PC draws it the size of the phone, and a finger
+on the picture works it. A tap in one of its fields opens a box to type in, two fingers zoom, and the PC keeps each
+change a moment after the last touch. A secret is set on the PC only.
 
 With several runs live, **▦ N runs** opens an overview with a small picture of each, grouped by bot, and in
 portrait a sideways swipe on the status line moves between the runs of the bot shown. Each phone picks its own
@@ -230,7 +233,9 @@ A bad token closes the socket with code 1008.
 | server → client | text | `{"type":"thumb","runId":…,"jpeg":<base64>}` — only while this phone's overview is open, at most once a second per run |
 | server → client | text | `{"type":"status","runId":…,"cards":[{"plugin":…,"headline":…,"done":2,"total":5,"facts":[{"name":…,"value":…}],"picture":{"data":<base64>,"mime":"image/png","caption":…}\|null,"waits":true}],"ask":{"id":7,"kind":"text\|number\|whole\|yes-no\|choice","prompt":…,"choices":[…]}\|null}` — on connect and when a run's status changes; no cards and no ask: nothing to show, or the run ended. `runId` `""` is the open project's own run |
 | server → client | text | `{"type":"bots","bots":[{"id":…,"name":…}]}` — the PC's bots, on connect and after `bots`; a host that sets none up sends none |
-| server → client | text | `{"type":"params","bot":id,"params":[{"key":…,"group":…,"name":…,"description":…,"kind":"text\|whole\|number\|yes-no\|choice\|secret\|pc-only","choices":[…],"value":…\|null,"java":…,"changed":true}]\|null,"refused":…\|null}` — to the phone that asked; null `params` with a refusal |
+| server → client | text | `{"type":"params","bot":id,"params":[{"key":…,"group":…,"name":…,"description":…,"kind":"text\|whole\|number\|yes-no\|choice\|secret\|picker\|pc-only","choices":[…],"value":…\|null,"words":…\|null,"java":…,"changed":true}]\|null,"refused":…\|null}` — to the phone that asked; null `params` with a refusal. `words` says a value no control shows, null when a few words cannot; `java` is never shown |
+| server → client | text | `{"type":"picker","bot":id,"param":key,"state":"opening\|open\|saved\|refused\|said\|ended","why":…\|null}` — how the parameter opened in its own editor is doing |
+| server → client | binary | `[4][facts length as int32 BE][facts JSON][JPEG bytes]` — a picture of that editor: `{"picture":17,"width":360,"height":640,"title":"","hidden":false,"fields":[{"id":2,"x":12,"y":80,"width":300,"height":32,"text":"Farm","lines":false}]}`. `title` is the window open over it; `hidden`, with no JPEG, while it shows a password field |
 | server → client | text | `{"type":"started","bot":id,"runId":…\|null,"refused":…\|null}` — to the phone that asked |
 | server → client | text | `{"type":"telemetry", …}` |
 | server → client | text | `{"type":"trace","line":{"ts":…,"level":"debug\|info\|warn\|error\|","source":"Vision","text":…,"count":1}}` — the run's last 200 are replayed on connect |
@@ -243,6 +248,10 @@ A bad token closes the socket with code 1008.
 | client → server | text | `{"cmd":"answer","ask":7,"value":"64"}` — answers an open ask once, whichever client is first; a late answer gets a `notice` |
 | client → server | text | `{"cmd":"bots"}` / `{"cmd":"params","bot":id}` / `{"cmd":"start-bot","bot":id}` |
 | client → server | text | `{"cmd":"set","bot":id,"param":key,"value":"5"}` — the value as a person types it; no `value` puts the author's back |
+| client → server | text | `{"cmd":"open-picker","bot":id,"param":key,"width":360,"height":640,"scale":2.6,"dark":true,"phone":…}` — opens a parameter in its own editor, a page of this size; `phone` is random and the same after a reconnect |
+| client → server | text | `{"cmd":"finger","do":"down\|move\|up\|cancel","x":…,"y":…}` / `{"cmd":"typed","field":2,"text":"Farm"}` / `{"cmd":"picker-back"}` — on that page; a text is the field's whole one |
+| client → server | text | `{"cmd":"seen-picture","picture":17}` — the next picture is sent only after it |
+| client → server | text | `{"cmd":"close-picker"}` — `"done":true` once the bot's page is left too, which ends the program that draws |
 | client → server | text | `{"cmd":"start\|stop\|pause\|resume","run":id}` — a `run` that is not the one the phone is shown is refused |
 | client → server | text | `{"cmd":"interact","on":true,"run":id}` — arm/disarm Touch; disarming is never refused |
 | client → server | text | `{"cmd":"input","kind":"tap\|down\|move\|up\|scroll","x":…,"y":…,"button":1,"amount":-1}` |

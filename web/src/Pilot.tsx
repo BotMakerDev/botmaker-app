@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ConnStatus, Endpoint, ViewTransform } from "./types";
+import type { BotEntry, BotParam, ConnStatus, Endpoint, ViewTransform } from "./types";
 import { useBack } from "./useBack";
 import { useKeepAwake } from "./useKeepAwake";
 import { touchConnection, loadOverlaysEnabled, saveOverlaysEnabled } from "./config";
@@ -16,7 +16,8 @@ import { RunChips } from "./RunChips";
 import { RunControls } from "./RunControls";
 import { Overview } from "./Overview";
 import { BotsPage } from "./BotsPage";
-import { botNamed } from "./botSetup";
+import { PickerPage } from "./PickerPage";
+import { botNamed, nameInWords } from "./botSetup";
 import { YourTurn } from "./YourTurn";
 import { useTurn } from "./useTurn";
 import { leadCard, statusOf, waiting } from "./status";
@@ -59,7 +60,7 @@ export function Pilot({ endpoint, pcName, visible, full, onFull, onWaits, onPcs,
   const {
     status, closeNote, runState, backgroundInput, reason, frameRef, overlaysRef, trace, clearTrace, send, inputKinds,
     notice, runs, shownRun, pick, thumbs, clearThumbs, statuses, answer, ready, setup, showBot, setParam, startBot,
-    startedRun,
+    startedRun, picker, openPicker, picking,
   } = usePilot(endpoint);
   const connected = status === "connected";
   const turn = useTurn(shownRun, statusOf(statuses, shownRun));
@@ -83,7 +84,9 @@ export function Pilot({ endpoint, pcName, visible, full, onFull, onWaits, onPcs,
   const [botsOpen, setBotsOpen] = useState(false);
   // Only a host that told its bots sets any up; without a connection there is none to tell.
   const offersBots = connected && setup.bots !== null;
-  const botsShown = botsOpen && offersBots;
+  /** The parameter open in its own editor. Kept here, as a lost line forgets the bots and the editor waits for it. */
+  const [edited, setEdited] = useState<{ bot: BotEntry; param: BotParam } | null>(null);
+  const botsShown = botsOpen && offersBots && edited === null;
   const shownRunRef = useRef(shownRun);
   shownRunRef.current = shownRun;
 
@@ -142,6 +145,7 @@ export function Pilot({ endpoint, pcName, visible, full, onFull, onWaits, onPcs,
   }, [overviewShown, clearThumbs]);
 
   useEffect(() => {
+    setEdited(null);   // it is the last PC's
     if (!endpoint) {
       setLogOpen(false);
       setMenuOpen(false);
@@ -168,24 +172,38 @@ export function Pilot({ endpoint, pcName, visible, full, onFull, onWaits, onPcs,
     setBotsOpen(true);
   };
   const ownBot = botNamed(setup.bots, runs.find((run) => run.id === shownRun)?.bot);
+  const closeBots = useCallback(() => {
+    picking.leave(null);
+    setBotsOpen(false);
+  }, [picking]);
   useEffect(() => {
     if (!botsShown) setBotsOpen(false);
   }, [botsShown]);
 
+  /** From a parameter's editor to its bot's page, which asks what the parameters are now. */
+  const leaveEditor = () => {
+    const bot = edited?.bot;
+    setEdited(null);
+    picking.close();
+    if (bot && offersBots) openBots(bot.id);
+    else picking.leave(null);
+  };
+
   // What was started here is what to look at next.
   useEffect(() => {
     if (startedRun === null) return;
-    setBotsOpen(false);
+    closeBots();
     pickRun(startedRun);
-  }, [startedRun, pickRun]);
+  }, [startedRun, pickRun, closeBots]);
 
   // Back closes the innermost thing: the menu, a bot's page, the list of bots, the overview, your
   // turn, the keyboard, the log, then the full screen. The connection stays: leaving it is the menu's.
   const somethingOpen = menuOpen || botsShown || overviewShown || turn.open || keyboard || logOpen || full;
-  useBack(visible && endpoint !== null && somethingOpen, () => {
+  // A parameter's editor has a Back of its own.
+  useBack(visible && endpoint !== null && edited === null && somethingOpen, () => {
     if (menuOpen) setMenuOpen(false);
     else if (botsShown && setup.bots?.some(({ id }) => id === setup.bot)) showBot(null);
-    else if (botsShown) setBotsOpen(false);
+    else if (botsShown) closeBots();
     else if (overviewShown) setOverview(false);
     else if (turn.open) turn.leave();
     else if (keyboard) setKeyboard(false);
@@ -344,8 +362,26 @@ export function Pilot({ endpoint, pcName, visible, full, onFull, onWaits, onPcs,
           running={runs.map((run) => run.bot)}
           onShow={showBot}
           onSet={(param, value) => setup.bot !== null && setParam(setup.bot, param, value)}
+          onEdit={(param) => {
+            const bot = setup.bots?.find(({ id }) => id === setup.bot);
+            if (bot) setEdited({ bot, param });
+          }}
           onStart={() => setup.bot !== null && startBot(setup.bot)}
-          onClose={() => setBotsOpen(false)}
+          onClose={closeBots}
+        />
+      )}
+      {edited && (
+        <PickerPage
+          key={`${edited.bot.id} ${edited.param.key}`}
+          bot={edited.bot.name}
+          name={nameInWords(edited.param.name)}
+          description={edited.param.description}
+          picker={picker}
+          picking={picking}
+          offline={connected ? null : closeNote && status !== "connecting" ? closeNote : "Not connected. Trying again…"}
+          visible={visible}
+          onOpen={(size) => openPicker(edited.bot.id, edited.param.key, size)}
+          onLeave={leaveEditor}
         />
       )}
     </div>

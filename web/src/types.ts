@@ -151,8 +151,9 @@ export interface BotEntry {
 
 /**
  * One parameter of a bot. `kind` is "text", "whole", "number", "yes-no", "choice", "secret", "picker" (its own editor,
- * drawn by the PC) or "pc-only", and any other is set on the PC only. `value` is what a person would type for it, null when no control can show it; `java`
- * is how the bot has it, "" for a secret. `changed`: this PC keeps another value than the author's.
+ * drawn by the PC) or "pc-only", and any other is set on the PC only. `value` is what a person would type for it, null
+ * when no control can show it; `words` then says it, null when a few words cannot, missing from an older PC. `java` is
+ * how the bot has it, "" for a secret, and never shown. `changed`: this PC keeps another value than the author's.
  */
 export interface BotParam {
   key: string;
@@ -162,6 +163,7 @@ export interface BotParam {
   kind: string;
   choices: string[];
   value: string | null;
+  words?: string | null;
   java: string;
   changed: boolean;
 }

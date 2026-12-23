@@ -26,7 +26,7 @@ import type { Endpoint, TelemetryEvent, TraceLine } from "./types";
 const GOLDEN_PATH = join(process.cwd(), "src", "wire-golden.json");
 
 /** Update together with `GOLDEN_SHA256` in the Studio repo's `TelemetryWireContractTest`. */
-const GOLDEN_SHA256 = "eac1cc16684910f8fd952b1016f0396055cc6185862fb56eb2ef5a04ab6d3272";
+const GOLDEN_SHA256 = "c5865c02ce5e1c5cb18ec5bbd90b3b26cc6921aab9b4816033d388b13e5dcbac";
 
 const CORPUS = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as Record<string, Record<string, unknown>>;
 

@@ -461,7 +461,11 @@ export function usePilot(endpoint: Endpoint | null) {
         if (typeof msg.runId === "string") setStartedRun(msg.runId);
         else if (refused) setNotice(refused);   // the user may have left the bot's page since
       }
-      else if (msg.type === "picker") picking.heard(msg);
+      else if (msg.type === "picker") {
+        picking.heard(msg);
+        // The last change of a row is kept as it closes, after the bot's page asked what its parameters are.
+        if (msg.state === "ended" && msg.bot && !picking.showing) send({ cmd: "params", bot: msg.bot });
+      }
       else if (msg.type === "ping") {
         watchForSilence();
         // The host tells every status there is right after it opens, so one kept from before the break and not told

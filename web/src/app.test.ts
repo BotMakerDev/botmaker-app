@@ -33,6 +33,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   page.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -154,6 +155,157 @@ test("a value being typed outlives a look at another tab", () => {
   tab("My PCs");
   tab("Pilot");
   expect(page.querySelector<HTMLInputElement>(".overview input")!.value).toBe("42");
+});
+
+/**
+ * The Farm's page with a parameter of its own editor, and that editor asked for, on a phone of this size.
+ *
+ * @param first done on the live screen before
+ */
+function editing(first = () => {}) {
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => 360);
+  vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockImplementation(() => 600);
+  connected();
+  first();
+  press("Parameters");
+  tell({ type: "params", bot: "/farm", params: [{ key: "k", group: "G", name: "twoStepWays", description: "First to last.",
+    kind: "picker", choices: [], value: null, words: "Tap yes", java: "List.of(TAP_YES)", changed: true }] });
+  press("Set Two step ways");
+}
+const state = (state: string, why: string | null = null) => tell({ type: "picker", bot: "/farm", param: "k", state, why });
+const shown = () => page.querySelector("[role=dialog]")?.getAttribute("aria-label");
+
+test("Set opens the parameter's editor, and leaving it asks what the parameter is now", () => {
+  editing();
+  expect(last()).toMatchObject({ cmd: "open-picker", bot: "/farm", param: "k", width: 360, height: 600 });
+  expect(shown()).toBe("Two step ways");
+  expect(page.querySelector(".picker")!.textContent).toContain("First to last.");
+  state("opening");
+  state("open");
+  press("‹ Farm");   // no picture came yet: there is no window to close first
+  expect(shown()).toBe("Farm");
+  expect(sent().slice(-3)).toEqual([{ cmd: "close-picker" }, { cmd: "bots" }, { cmd: "params", bot: "/farm" }]);
+
+  // What was changed last is kept only now.
+  tell({ type: "params", bot: "/farm", params: [] });
+  state("saved");
+  state("ended");
+  expect(last()).toEqual({ cmd: "params", bot: "/farm" });
+  expect(sent().filter(({ cmd }) => cmd === "params")).toHaveLength(3);
+
+  press("Close");
+  expect(last()).toEqual({ cmd: "close-picker", done: true });
+  expect(shown()).toBeUndefined();
+});
+
+test("a lost line keeps the editor open, which goes on with the next one", () => {
+  vi.useFakeTimers();
+  try {
+    editing();
+    state("opening");
+    state("open");
+    act(() => socket().close(1006));
+    expect(shown()).toBe("Two step ways");
+    expect(page.querySelector(".picker")!.textContent).toContain("Not connected. Trying again…");
+    act(() => { vi.advanceTimersByTime(60_000); });
+    act(() => socket().open());
+    expect(last("open-picker")).toMatchObject({ bot: "/farm", param: "k" });
+    expect(page.querySelector(".picker")!.textContent).not.toContain("Not connected");
+    tell({ type: "bots", bots: BOTS });
+    state("open");
+    press("‹ Farm");
+    expect(shown()).toBe("Farm");
+    expect(last()).toEqual({ cmd: "params", bot: "/farm" });
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("an editor left without a line leads to the live screen, and is not opened again", () => {
+  vi.useFakeTimers();
+  try {
+    editing();
+    act(() => socket().close(1006));
+    press("‹ Farm");
+    expect(shown()).toBeUndefined();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    act(() => socket().open());
+    expect(last("open-picker")).toBeUndefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("a row that ends as the next one opens asks nothing", () => {
+  editing();
+  state("open");
+  press("‹ Farm");
+  tell({ type: "params", bot: "/farm", params: [{ key: "k", group: "G", name: "twoStepWays", description: "",
+    kind: "picker", choices: [], value: null, words: "Tap yes", java: "List.of(TAP_YES)", changed: true }] });
+  press("Set Two step ways");
+  const asked = sent().filter(({ cmd }) => cmd === "params").length;
+  state("ended");
+  expect(sent().filter(({ cmd }) => cmd === "params")).toHaveLength(asked);
+  expect(shown()).toBe("Two step ways");
+});
+
+test("the phone's Back leaves the editor, then the bot's page, one at a time", () => {
+  vi.useFakeTimers();
+  try {
+    editing();
+    state("opening");
+    const back = () => {
+      let closed: boolean | undefined;
+      act(() => { closed = window.botmakerBack?.(); });
+      act(() => { vi.advanceTimersByTime(1); });
+      return closed;
+    };
+    expect(back()).toBe(true);
+    expect(shown()).toBe("Farm");
+    expect(sent().filter(({ cmd }) => cmd === "close-picker")).toEqual([{ cmd: "close-picker" }]);
+    tell({ type: "params", bot: "/farm", params: [] });
+    expect(back()).toBe(true);
+    expect(shown()).toBe("Bots");
+    expect(back()).toBe(true);
+    expect(shown()).toBeUndefined();
+    expect(back()).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+test("the phone's Back reaches the editor and not what is open under it, after another tab too", () => {
+  editing(() => {
+    press("Menu");
+    press("Log");
+  });
+  tab("My PCs");
+  tab("Pilot");
+  act(() => { window.botmakerBack?.(); });
+  expect(page.querySelector(".picker")).toBeNull();
+  expect(page.querySelector(".log-drawer")).not.toBeNull();
+});
+
+test("another PC does not get the editor of the last one", () => {
+  const laptop = { host: "10.0.0.3", port: 8080, token: "u", secure: false };
+  upsertConnection(laptop);
+  editing();
+  state("open");
+  tab("My PCs");
+  act(() => [...page.querySelectorAll<HTMLButtonElement>(".recent-connect")]
+    .find((one) => one.textContent!.includes(laptop.host))!.click());
+  act(() => socket().open());
+  expect(FakeSocket.instances).toHaveLength(2);
+  expect(shown()).toBeUndefined();
+  expect(last("open-picker")).toBeUndefined();
+});
+
+test("why the last change was not kept is told on the bot's page", () => {
+  editing();
+  state("open");
+  press("‹ Farm");
+  state("refused", "It was changed on the computer meanwhile.");
+  expect(page.querySelector(".notice")!.textContent).toBe("It was changed on the computer meanwhile.");
 });
 
 test("+ lists the PC's bots", () => {
